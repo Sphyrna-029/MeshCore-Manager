@@ -34,7 +34,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   and your channel posts show which repeaters were heard relaying them. Hops are named by key prefix; when several
   repeaters share one, the shortest route is drawn and marked as uncertain.
 - **Live traffic**: packets pulse along the route they took as your radio hears them, with a running list beside the
-  map. Packets on a stored route are listed but not drawn, since they only carry the hops still ahead.
+  map that you can minimize to keep the map wide. Packets on a stored route are listed but not drawn, since they only
+  carry the hops still ahead.
 - **Range tools** (ported from [map.meshcore.io](https://github.com/meshcore-dev/map.meshcore.io)):
   - *Coverage estimate* for your radio, any node or a picked point, up to 6 sites at once: TX power, antenna type
     (omni, yagi, panel) with beam width and direction, gain, height, distance, clutter and ridge rounding. Nodes out of

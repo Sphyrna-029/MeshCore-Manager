@@ -30,7 +30,7 @@ import { setTraffic, useTraffic } from '@/store/traffic'
 import { displayName, useNotes } from '@/store/notes'
 import { clashesFor } from '@/store/clashes'
 import { otherNames } from '@/lib/prefixes'
-import { TrafficPanel } from './TrafficPanel'
+import { TrafficButton, TrafficPanel } from './TrafficPanel'
 import { TRAIL_MS, createTraffic, type TrafficLayer } from './traffic'
 
 // MapLibre only derives its worker URL when served over http(s); the packaged app loads from file://.
@@ -307,6 +307,8 @@ export function MapView() {
   const routeSelected = useRoute((s) => s.selected)
   const routeNonce = useRoute((s) => s.nonce)
   const trafficOn = useTraffic((s) => s.on)
+  const trafficMin = useTraffic((s) => s.min)
+  const trafficList = trafficOn && !trafficMin
   const notes = useNotes((s) => s.notes)
   const traffic = useRef<TrafficLayer | null>(null)
 
@@ -865,12 +867,12 @@ export function MapView() {
   const filtered = located.filter(
     (c) => !q || c.name.toLowerCase().includes(needle) || notes[toHex(c.publicKey)]?.nickname?.toLowerCase().includes(needle),
   )
-  const docked = sites.length > 0 || !!profile.a || !!route || trafficOn
+  const docked = sites.length > 0 || !!profile.a || !!route || trafficList
   const panels = [
     route && (
       <RoutePanel key="route" onFocus={(lat, lon) => map.current?.flyTo({ center: [lon, lat], zoom: Math.max(map.current.getZoom(), 12), duration: 600 })} />
     ),
-    trafficOn && <TrafficPanel key="traffic" />,
+    trafficList && <TrafficPanel key="traffic" />,
     sites.length > 0 && <CoveragePanel key="coverage" />,
     profile.a && <ProfilePanel key="profile" />,
   ].filter(Boolean)
@@ -953,6 +955,7 @@ export function MapView() {
               Traffic
             </Button>
           </div>
+          {trafficOn && trafficMin && <TrafficButton />}
           {offline && <div className="rounded-md border bg-card px-3 py-1.5 text-xs text-muted-foreground">Map tiles unavailable offline. Node positions are still shown.</div>}
         </div>
         {menu && (

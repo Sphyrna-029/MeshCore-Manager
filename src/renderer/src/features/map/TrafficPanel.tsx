@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
-import { X } from 'lucide-react'
+import { Minus, PanelRightOpen, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatSnr } from '@/lib/routes'
 import { useMesh, type RxLogItem } from '@/store/mesh'
 import { packetRoute, packetTrace, routeContext, showRoute, type PacketTrace, type TrafficKind } from '@/store/route'
 import { useSettings } from '@/store/settings'
-import { setTraffic } from '@/store/traffic'
+import { setTraffic, setTrafficMin } from '@/store/traffic'
 
 export const TRAFFIC_COLOR: Record<TrafficKind, string> = {
   message: 'var(--traffic-message)',
@@ -34,6 +34,46 @@ function Swatch({ kind }: { kind: TrafficKind }) {
   )
 }
 
+/** Packets heard in the last five minutes. */
+function useRecentCount(): number {
+  const log = useMesh((s) => s.rxLog)
+  const cutoff = Date.now() - WINDOW_MS
+  return log.filter((i) => i.at >= cutoff).length
+}
+
+const packets = (n: number) => `${n} ${n === 1 ? 'packet' : 'packets'}`
+
+/**
+ * After a keyboard press, moves focus to the control that replaced the one pressed, once it has rendered. Not after a
+ * mouse click, where it would only draw a focus ring.
+ */
+function focusSoon(pressed: Element, id: string) {
+  if (pressed.matches(':focus-visible')) requestAnimationFrame(() => document.getElementById(id)?.focus())
+}
+
+/** The minimized traffic list: a button on the map that brings it back. */
+export function TrafficButton() {
+  const online = useMesh((s) => s.status === 'connected')
+  const count = useRecentCount()
+  return (
+    <Button
+      id="traffic-restore"
+      size="sm"
+      variant="outline"
+      className="h-8 bg-card"
+      onClick={(e) => {
+        setTrafficMin(false)
+        focusSoon(e.currentTarget, 'traffic-minimize')
+      }}
+      title="Show the live traffic list"
+    >
+      <PanelRightOpen className="size-4" />
+      Live traffic
+      <span className="font-normal text-muted-foreground">{online ? `${packets(count)} in 5 min` : 'not connected'}</span>
+    </Button>
+  )
+}
+
 /** Packets your radio hears, newest first. Flooded ones open their route on the map. */
 export function TrafficPanel() {
   const log = useMesh((s) => s.rxLog)
@@ -59,8 +99,7 @@ export function TrafficPanel() {
       .map((item) => packetTrace(item, ctx))
       .filter((t): t is PacketTrace => !!t)
   }, [shown])
-  const cutoff = Date.now() - WINDOW_MS
-  const lastFive = log.filter((i) => i.at >= cutoff).length
+  const lastFive = useRecentCount()
   const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: !use24h })
 
   return (
@@ -72,13 +111,29 @@ export function TrafficPanel() {
             {held
               ? `List paused while you point at it${waiting ? `, ${waiting} new` : ''}`
               : online
-                ? `${lastFive} ${lastFive === 1 ? 'packet' : 'packets'} heard in the last 5 minutes`
+                ? `${packets(lastFive)} heard in the last 5 minutes`
                 : 'Not connected'}
           </p>
         </div>
-        <Button variant="ghost" size="icon" className="size-7" onClick={() => setTraffic(false)} aria-label="Stop showing traffic" title="Stop showing traffic">
-          <X className="size-3.5" />
-        </Button>
+        <div className="flex">
+          <Button
+            id="traffic-minimize"
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            onClick={(e) => {
+              setTrafficMin(true)
+              focusSoon(e.currentTarget, 'traffic-restore')
+            }}
+            aria-label="Minimize"
+            title="Minimize. Packets still show on the map"
+          >
+            <Minus className="size-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon" className="size-7" onClick={() => setTraffic(false)} aria-label="Stop showing traffic" title="Stop showing traffic">
+            <X className="size-3.5" />
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
