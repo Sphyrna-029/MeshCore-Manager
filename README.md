@@ -1,2 +1,127 @@
-# MeshCore-Manager
-MeshCore desktop client with modern features and mesh visibility tools. 
+# MeshCore Desktop
+
+A desktop client for [MeshCore](https://github.com/meshcore-dev/MeshCore) companion radios. It covers what the official
+MeshCore app does and adds an emoji picker and inline images and GIFs. It also runs as an installable web app.
+
+**Use it in your browser:** <https://sphyrna-029.github.io/MeshCore-Manager/>, in Chrome, Edge or another
+Chromium-based browser. It connects over USB or Bluetooth; Wi-Fi radios need the desktop app.
+
+Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is implemented from the firmware source in
+`src/renderer/src/lib/meshcore/`.
+
+## Features
+
+- **Connect** over USB serial, Bluetooth LE (PIN pairing) or Wi‑Fi/TCP, with auto-reconnect.
+- **Chats**: direct messages with delivery receipts, retries and flood fallback; channels (public, `#hashtag`,
+  private, shared by link or QR) with a count of repeaters heard rebroadcasting; @mentions; replies (hover a message
+  in a channel or room and click Reply: it's sent as an @mention, and your copy keeps a quote of the original); room
+  servers; search; drafts; unread counts; desktop notifications. History is stored locally for each radio.
+- **Emoji and media**: an offline emoji picker, GIF search (GIPHY or Tenor), and inline previews for image, GIF and
+  video links.
+- **Contacts**: filters, favourites, a Discovered list for manual-add mode, add by link or signed advert, share by QR,
+  path discovery, trace route, set or reset a path, telemetry, and per-contact telemetry permissions.
+- **Contact cleanup**: free slots on the radio by removing contacts in bulk, picked by when they were last heard, type
+  and route length. Favorites are always kept, and by default so is anyone you've messaged or given a nickname or notes.
+- **Nicknames and notes**: your own name and notes for any contact, kept on this computer only and shown everywhere
+  the app names it (chats, channel senders, the map, routes). Search finds notes too.
+- **Prefix clashes**: paths name repeaters by their first key byte, so the app flags repeaters that share one (in
+  contacts, on the map and in the trace tool), lists them under Contacts, Prefix clashes, and shows how many clashes
+  each path hash size would leave.
+- **Repeaters and rooms**: log in, then view status, neighbours, telemetry, the access list and a CLI console.
+- **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
+- **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.
+  Messages received while the app is connected keep every copy heard, so you can compare the routes a flood took,
+  and your channel posts show which repeaters were heard relaying them. Hops are named by key prefix; when several
+  repeaters share one, the shortest route is drawn and marked as uncertain.
+- **Live traffic**: packets pulse along the route they took as your radio hears them, with a running list beside the
+  map. Packets on a stored route are listed but not drawn, since they only carry the hops still ahead.
+- **Range tools** (ported from [map.meshcore.io](https://github.com/meshcore-dev/map.meshcore.io)):
+  - *Coverage estimate* for your radio, any node or a picked point, up to 6 sites at once: TX power, antenna type
+    (omni, yagi, panel) with beam width and direction, gain, height, distance, clutter and ridge rounding. Nodes out of
+    reach are dimmed, the ones in reach are counted by link quality, and overlaps between sites can be highlighted.
+  - *Link profile* between two nodes or points: terrain, trees and buildings, line of sight and first Fresnel zone,
+    with link margin, path loss breakdown, distance and bearings.
+  - *3D view*: Mapterhorn terrain with hill shading; the profile's line of sight and Fresnel zone drawn through the
+    air, and the selected site's radio shadow (how high a receiver must be to see the antenna).
+- **Tools**: RX packet log with decoding and channel decryption, trace path, a live noise-floor chart, radio
+  statistics, and the companion's own CLI (firmware v1.14+).
+- **Settings**: name, location, BLE PIN, private key export and import, LoRa presets and parameters, TX power, path
+  hash size, auto-add rules, location and telemetry privacy, flood scope, timing, board options, reboot and factory
+  reset. App preferences: theme, notifications, media previews and GIF keys.
+
+## Run
+
+```sh
+npm install
+npm run dev            # development, with hot reload
+npm run dev:web        # renderer only at http://localhost:5173, for Chromium (Web Serial, Web Bluetooth)
+npm run build:web      # the web app (PWA) in dist/web
+npm run preview:web    # serves dist/web at http://localhost:4173
+npm run build && npx electron .   # production build, unpackaged
+npm run dist:linux     # AppImage and .deb in release/
+```
+
+### Without a radio
+
+`scripts/mock-radio.mjs` emulates a companion radio over TCP. It has made-up contacts, channels, background traffic,
+repeaters you can log in to (password `admin`), traces, telemetry and so on.
+
+```sh
+npm run mock -- 5000
+```
+
+Then choose **Connect → Wi‑Fi** and enter `127.0.0.1`, port `5000`.
+
+## Web app
+
+`npm run build:web` writes a static site to `dist/web`. Host it on an HTTPS site (USB, Bluetooth and the service
+worker need HTTPS; `localhost` counts too), then install it with the browser's install button or
+**Settings → App → Install**. To serve it from a subfolder, set the path when building, e.g.
+`BASE_PATH=/MeshCore-Manager/ npm run build:web`.
+
+Every push to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`), after the typecheck and tests pass.
+
+- **Browsers**: Chrome or Edge. USB needs a desktop browser; Bluetooth also works in Chrome on Android. Firefox and
+  Safari have neither, so there they only show saved history.
+- **Wi‑Fi radios** can't be reached from a web page. `dev:web` and `preview:web` include a local bridge for testing; a
+  hosted copy has none, so use USB, Bluetooth or the desktop app.
+- **Offline**: the app opens without internet, and map and terrain tiles you have viewed stay cached for 30 days. GIFs
+  and images are never cached.
+- **Updates**: when a new version is deployed the app shows **Update ready**, and **Reload** switches to it. It checks
+  hourly while open.
+- Messages are stored in the browser for that site, separately from the desktop app.
+- The layout is made for desktop-sized windows and is cramped on a phone.
+
+## Notes
+
+- **Images can't travel over LoRa.** A message carries at most 160 bytes of text, so images and GIFs are sent as short
+  links. They are shown inline when the link points to an image, GIF or video. GIPHY picks are shortened to
+  `i.giphy.com/<id>.webp` to save space. Pasting an image file explains this instead of sending it.
+- **GIF search** needs a free API key from [GIPHY](https://developers.giphy.com/dashboard/) or
+  [Tenor](https://developers.google.com/tenor/guides/quickstart), set in **Settings → App**. Pasting a GIF link
+  works without a key.
+- **Linux serial access**: your user must be in the group that owns `/dev/ttyUSB*` / `/dev/ttyACM*` (`uucp` on Arch,
+  `dialout` on Debian and Ubuntu). Log out and back in after `sudo usermod -aG <group> $USER`.
+- **Linux Bluetooth**: Web Bluetooth is switched on by the app (`enable-experimental-web-platform-features`); BlueZ
+  must be running.
+- Map tiles come from [OpenFreeMap](https://openfreemap.org). Without internet the map shows nodes on a plain
+  background.
+- **Coverage estimates** use the connected radio's frequency, bandwidth and spreading factor (or a preset from the
+  panel). The model is free-space loss plus Deygout diffraction over terrain (ITU-R P.526) and clutter (ITU-R P.2108),
+  with forests from OpenStreetMap: a crude estimate for comparing sites, not a promise of a link. It needs internet for
+  terrain ([Mapterhorn](https://mapterhorn.com), falling back to AWS Terrain Tiles) and land cover (OpenFreeMap), and
+  runs in a background worker. In 3D, right-drag or Ctrl+drag turns and tilts the map.
+- Radio presets are fetched from the MeshCore config API and cached. A small built-in list is used on first run when
+  offline.
+
+## Checks
+
+```sh
+npm run typecheck
+npm test
+```
+
+## Credits
+
+The coverage model, vector tile reader, profile chart and 3D layers are ported from
+[map.meshcore.io](https://github.com/meshcore-dev/map.meshcore.io), MIT License, © 2025 Rastislav Vysoky (see `src/renderer/src/lib/coverage/LICENSE`).

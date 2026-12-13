@@ -1,0 +1,146 @@
+import { join } from 'node:path'
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { closeSocketsFor, registerTcpBridge } from './tcp'
+import { registerDeviceHandlers } from './devices'
+
+const PROTOCOL = 'meshcore'
+const isDev = !app.isPackaged && !!process.env['ELECTRON_RENDERER_URL']
+
+// Web Bluetooth is still behind this switch on Linux builds of Chromium.
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-experimental-web-platform-features')
+
+if (process.defaultApp && process.argv[1]) {
+  app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [join(process.cwd(), process.argv[1])])
+} else {
+  app.setAsDefaultProtocolClient(PROTOCOL)
+}
+
+let mainWindow: BrowserWindow | null = null
+let pendingDeepLink: string | null = findDeepLink(process.argv)
+
+function findDeepLink(argv: string[]): string | null {
+  return argv.find((a) => a.startsWith(`${PROTOCOL}://`)) ?? null
+}
+
+function deliverDeepLink(url: string) {
+  if (mainWindow && !mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.send('deeplink', url)
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  } else {
+    pendingDeepLink = url
+  }
+}
+
+function isSafeExternal(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:'
+  } catch {
+    return false
+  }
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    title: 'MeshCore Desktop',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#202326' : '#fafafa',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  })
+
+  registerDeviceHandlers(mainWindow)
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingDeepLink) {
+      mainWindow?.webContents.send('deeplink', pendingDeepLink)
+      pendingDeepLink = null
+    }
+  })
+
+  // Links in messages open in the system browser; the app itself never navigates away.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternal(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    const current = mainWindow?.webContents.getURL()
+    if (url !== current) {
+      e.preventDefault()
+      if (isSafeExternal(url)) void shell.openExternal(url)
+    }
+  })
+
+  const wc = mainWindow.webContents
+  mainWindow.on('closed', () => {
+    closeSocketsFor(wc)
+    mainWindow = null
+  })
+
+  if (isDev) void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']!)
+  else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', (_e, argv) => {
+    const link = findDeepLink(argv)
+    if (link) deliverDeepLink(link)
+    else if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+  app.on('open-url', (e, url) => {
+    e.preventDefault()
+    deliverDeepLink(url)
+  })
+
+  void app.whenReady().then(() => {
+    registerTcpBridge()
+
+    ipcMain.handle('app:info', () => ({
+      version: app.getVersion(),
+      platform: process.platform,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+    }))
+    ipcMain.on('app:badge', (_e, count: unknown) => {
+      if (typeof count === 'number') app.setBadgeCount(Math.max(0, Math.floor(count)))
+    })
+    ipcMain.on('app:open-external', (_e, url: unknown) => {
+      if (typeof url === 'string' && isSafeExternal(url)) void shell.openExternal(url)
+    })
+    ipcMain.on('app:theme', (_e, theme: unknown) => {
+      if (theme === 'light' || theme === 'dark' || theme === 'system') nativeTheme.themeSource = theme
+    })
+    ipcMain.on('app:focus', () => {
+      if (!mainWindow) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    })
+
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

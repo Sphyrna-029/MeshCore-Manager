@@ -1,0 +1,593 @@
+#!/usr/bin/env node
+// Mock MeshCore companion radio over TCP, for developing and testing the desktop client without hardware.
+// Speaks the companion protocol: frames in are '<' + u16le length + payload, frames out are '>' + u16le length + payload.
+//
+//   node scripts/mock-radio.mjs [port]      (default 5000)
+//
+// Then connect from the app with Wi-Fi/TCP to 127.0.0.1 and that port.
+// Contacts, channels and traffic are made up. Password "admin" logs in as admin on repeaters, an empty password as guest.
+
+import net from 'node:net'
+import crypto from 'node:crypto'
+
+const PORT = Number(process.argv[2] ?? 5000)
+
+const Cmd = {
+  AppStart: 1, SendTxtMsg: 2, SendChannelTxtMsg: 3, GetContacts: 4, GetDeviceTime: 5, SetDeviceTime: 6, SendSelfAdvert: 7,
+  SetAdvertName: 8, AddUpdateContact: 9, SyncNextMessage: 10, SetRadioParams: 11, SetRadioTxPower: 12, ResetPath: 13,
+  SetAdvertLatLon: 14, RemoveContact: 15, ShareContact: 16, ExportContact: 17, ImportContact: 18, Reboot: 19,
+  GetBattAndStorage: 20, SetTuningParams: 21, DeviceQuery: 22, ExportPrivateKey: 23, ImportPrivateKey: 24, SendLogin: 26,
+  SendStatusReq: 27, HasConnection: 28, Logout: 29, GetContactByKey: 30, GetChannel: 31, SetChannel: 32, SignStart: 33,
+  SignData: 34, SignFinish: 35, SendTracePath: 36, SetDevicePin: 37, SetOtherParams: 38, SendTelemetryReq: 39,
+  GetCustomVars: 40, SetCustomVar: 41, GetAdvertPath: 42, GetTuningParams: 43, SendBinaryReq: 50, FactoryReset: 51,
+  SendPathDiscoveryReq: 52, SetFloodScopeKey: 54, GetStats: 56, SetAutoAddConfig: 58, GetAutoAddConfig: 59,
+  GetAllowedRepeatFreq: 60, SetPathHashMode: 61, SendChannelData: 62, SetDefaultFloodScope: 63, GetDefaultFloodScope: 64,
+  RunCliCommand: 66,
+}
+const Resp = {
+  Ok: 0, Err: 1, ContactsStart: 2, Contact: 3, EndOfContacts: 4, SelfInfo: 5, Sent: 6, CurrTime: 9, NoMoreMessages: 10,
+  ExportContact: 11, BattAndStorage: 12, DeviceInfo: 13, PrivateKey: 14, ContactMsgRecvV3: 16, ChannelMsgRecvV3: 17,
+  ChannelInfo: 18, SignStart: 19, Signature: 20, CustomVars: 21, AdvertPath: 22, TuningParams: 23, Stats: 24,
+  AutoAddConfig: 25, AllowedRepeatFreq: 26, DefaultFloodScope: 28, CliReply: 29,
+}
+const Push = {
+  Advert: 0x80, PathUpdated: 0x81, SendConfirmed: 0x82, MsgWaiting: 0x83, LoginSuccess: 0x85, LoginFail: 0x86,
+  StatusResponse: 0x87, LogRxData: 0x88, TraceData: 0x89, NewAdvert: 0x8a, TelemetryResponse: 0x8b, BinaryResponse: 0x8c,
+  PathDiscoveryResponse: 0x8d, ContactDeleted: 0x8f,
+}
+const ERR_UNSUPPORTED = 1
+const ERR_NOT_FOUND = 2
+const ERR_ILLEGAL_ARG = 6
+
+// ---------------------------------------------------------------------------
+// Byte helpers
+
+class W {
+  constructor() { this.parts = [] }
+  u8(v) { this.parts.push(Buffer.of(v & 0xff)); return this }
+  i8(v) { const b = Buffer.alloc(1); b.writeInt8(Math.max(-128, Math.min(127, Math.round(v)))); this.parts.push(b); return this }
+  u16(v) { const b = Buffer.alloc(2); b.writeUInt16LE(v & 0xffff); this.parts.push(b); return this }
+  i16(v) { const b = Buffer.alloc(2); b.writeInt16LE(Math.round(v)); this.parts.push(b); return this }
+  u32(v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); this.parts.push(b); return this }
+  i32(v) { const b = Buffer.alloc(4); b.writeInt32LE(Math.round(v)); this.parts.push(b); return this }
+  bytes(b) { this.parts.push(Buffer.from(b)); return this }
+  cstr(s, n) { const b = Buffer.alloc(n); Buffer.from(s, 'utf8').copy(b, 0, 0, n - 1); this.parts.push(b); return this }
+  str(s) { this.parts.push(Buffer.from(s, 'utf8')); return this }
+  get() { return Buffer.concat(this.parts) }
+}
+const w = () => new W()
+const cstrAt = (buf, off, n) => { const s = buf.subarray(off, off + n); const z = s.indexOf(0); return (z < 0 ? s : s.subarray(0, z)).toString('utf8') }
+const now = () => Math.floor(Date.now() / 1000)
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest()
+const keyFor = (seed, firstByte) => { const k = sha256(Buffer.from(seed)); k[0] = firstByte; return k }
+
+// ---------------------------------------------------------------------------
+// Radio state
+
+const AUCKLAND = { lat: -36.8485, lon: 174.7633 }
+const self = {
+  name: 'Mock Radio',
+  publicKey: keyFor('self', 0xd4),
+  privateKey: crypto.randomBytes(64),
+  advType: 1,
+  txPower: 20,
+  maxTxPower: 22,
+  lat: AUCKLAND.lat,
+  lon: AUCKLAND.lon,
+  multiAcks: 0,
+  advertLocPolicy: 1,
+  telemetry: 0,
+  manualAddContacts: 1,
+  freq: 917.375,
+  bw: 62.5,
+  sf: 7,
+  cr: 5,
+  clientRepeat: 0,
+  pathHashMode: 0,
+  blePin: 123456,
+  tuning: { rxDelay: 0, af: 1 },
+  autoAdd: { config: 0x1e, maxHops: 0 },
+  customVars: { gps: '0', gps_interval: '900' },
+  floodScope: null,
+}
+
+const contact = (name, type, seed, first, path, loc, advAgo) => ({
+  publicKey: keyFor(seed, first), type, flags: 0, outPathLen: path === null ? 0xff : path.length,
+  outPath: Buffer.from(path ?? []), name, lastAdvert: now() - advAgo, lat: loc?.lat ?? 0, lon: loc?.lon ?? 0, lastMod: now(),
+})
+
+const contacts = [
+  contact('Alice', 1, 'alice', 0xa1, [0x3a], { lat: -36.8705, lon: 174.7762 }, 120),
+  contact('Bob', 1, 'bob', 0xb0, null, { lat: -36.9021, lon: 174.8203 }, 1800),
+  contact('Ridge Repeater', 2, 'ridge', 0x3a, [], { lat: -36.9104, lon: 174.6931 }, 300),
+  contact('Harbour Repeater', 2, 'harbour', 0x7c, [0x3a], { lat: -36.8402, lon: 174.8115 }, 900),
+  contact('Town Room', 3, 'room', 0x52, [0x3a], { lat: -36.8521, lon: 174.7645 }, 3600),
+  contact('Weather Station', 4, 'weather', 0xe7, [0x9d, 0x7c], { lat: -36.7932, lon: 174.7511 }, 7200),
+  // Shares Ridge's one-byte prefix, far to the south-east: routes through 3a are ambiguous.
+  contact('Summit Repeater', 2, 'summit', 0x3a, null, { lat: -37.0612, lon: 175.1307 }, 2400),
+  // Has never shared a location.
+  contact('Hilltop Repeater', 2, 'hilltop', 0x9d, [], null, 600),
+  // Not heard for a long time, for contact cleanup. They never advertise.
+  { ...contact('Old Hiker', 1, 'hiker', 0x61, [0x3a, 0x7c], null, 86400 * 45), stale: true },
+  { ...contact('Festival Repeater', 2, 'festival', 0x44, null, { lat: -36.95, lon: 174.9 }, 86400 * 200), stale: true },
+  { ...contact('Bush Sensor', 4, 'bushsensor', 0x88, [0x7c, 0x9d, 0x3a], null, 86400 * 95), stale: true },
+  { ...contact('Test Board', 1, 'testboard', 0x15, null, null, 86400 * 400), stale: true },
+  { ...contact('Visitor', 1, 'visitor', 0x2e, [0x3a], null, 86400 * 12), stale: true },
+]
+const byPrefix = (p) => contacts.find((c) => c.publicKey.subarray(0, p.length).equals(p))
+const discoverable = contact('Carol', 1, 'carol', 0xc4, [0x7c], { lat: -36.8811, lon: 174.7408 }, 0)
+
+const PUBLIC_SECRET = Buffer.from('8b3387e9c5cdea6ac9e5edbaa115cd72', 'hex')
+const MAX_CHANNELS = 8
+const channels = Array.from({ length: MAX_CHANNELS }, () => ({ name: '', secret: Buffer.alloc(16) }))
+channels[0] = { name: 'Public', secret: PUBLIC_SECRET }
+channels[1] = { name: '#test', secret: sha256(Buffer.from('#test')).subarray(0, 16) }
+
+const logins = new Map() // keyHex -> admin bool
+let noise = -112
+const stats = { recv: 1840, sent: 233, sentFlood: 120, sentDirect: 113, recvFlood: 1530, recvDirect: 310, start: Date.now() }
+
+// ---------------------------------------------------------------------------
+// Over-the-air packets for the RX log
+
+function encryptGroup(secret, plain) {
+  const padded = Buffer.alloc(Math.ceil(plain.length / 16) * 16)
+  plain.copy(padded)
+  const c = crypto.createCipheriv('aes-128-ecb', secret, null)
+  c.setAutoPadding(false)
+  const cipher = Buffer.concat([c.update(padded), c.final()])
+  const key32 = Buffer.alloc(32)
+  secret.copy(key32)
+  const mac = crypto.createHmac('sha256', key32).update(cipher).digest().subarray(0, 2)
+  return Buffer.concat([Buffer.of(sha256(secret)[0]), mac, cipher])
+}
+
+function groupPacket(secret, ts, sender, text, hops) {
+  const plain = w().u32(ts).u8(0).str(`${sender}: ${text}`).get()
+  return w().u8((5 << 2) | 1).u8(hops.length).bytes(hops).bytes(encryptGroup(secret, plain)).get()
+}
+
+function advertPacket(c, hops) {
+  const flags = c.type | (c.lat ? 0x10 : 0) | 0x80
+  const p = w().bytes(c.publicKey).u32(now()).bytes(Buffer.alloc(64)).u8(flags)
+  if (c.lat) p.i32(c.lat * 1e6).i32(c.lon * 1e6)
+  p.str(c.name)
+  return w().u8((4 << 2) | 1).u8(hops.length).bytes(hops).bytes(p.get()).get()
+}
+
+// ---------------------------------------------------------------------------
+// Frame builders
+
+const contactFrame = (code, c) => {
+  const path = Buffer.alloc(64)
+  c.outPath.copy(path)
+  return w().u8(code).bytes(c.publicKey).u8(c.type).u8(c.flags).u8(c.outPathLen).bytes(path).cstr(c.name, 32)
+    .u32(c.lastAdvert).i32(c.lat * 1e6).i32(c.lon * 1e6).u32(c.lastMod).get()
+}
+const ok = () => Buffer.of(Resp.Ok)
+const err = (code) => Buffer.of(Resp.Err, code)
+const sent = (tag, flood, timeout = 3000) => w().u8(Resp.Sent).u8(flood ? 1 : 0).u32(tag).u32(timeout).get()
+const newTag = () => crypto.randomBytes(4).readUInt32LE(0)
+
+function statusData() {
+  const up = Math.floor((Date.now() - stats.start) / 1000) + 86400 * 3 + 5123
+  return w().u16(4087).u16(0).i16(noise).i16(-94).u32(stats.recv).u32(stats.sent).u32(1432).u32(up)
+    .u32(stats.sentFlood).u32(stats.sentDirect).u32(stats.recvFlood).u32(stats.recvDirect).u16(2).i16(7.25 * 4)
+    .u16(14).u16(380).u32(9120).u32(3).get()
+}
+
+function telemetry(c) {
+  const lpp = w().u8(1).u8(116).bytes(Buffer.from([0x01, 0x98])) // 4.08 V, big-endian per Cayenne
+  if (!c || c.type === 4) {
+    const t = Buffer.alloc(2); t.writeInt16BE(184) // 18.4 °C
+    lpp.u8(2).u8(103).bytes(t).u8(2).u8(104).u8(143) // 71.5 %
+    const p = Buffer.alloc(2); p.writeUInt16BE(10132) // 1013.2 hPa
+    lpp.u8(2).u8(115).bytes(p)
+  }
+  return lpp.get()
+}
+
+function cliReply(cmd) {
+  const c = cmd.trim()
+  if (c === 'ver') return 'v1.11.0-mock (Build: 13-Dec-2026)'
+  if (c === 'clock') return `${new Date().toISOString().slice(11, 19)} - ${new Date().toISOString().slice(0, 10)} UTC`
+  if (c === 'get radio') return `> ${self.freq},${self.bw},${self.sf},${self.cr}`
+  if (c === 'get name') return '> Ridge Repeater'
+  if (c === 'neighbors') return 'd4a1b2c3d4e5:120:30\n7c11223344aa:45:12'
+  if (c === 'advert') return 'OK - Advert sent'
+  if (c.startsWith('set ')) return 'OK'
+  return `Unknown command: ${c}`
+}
+
+// ---------------------------------------------------------------------------
+// Connection
+
+const server = net.createServer((sock) => {
+  console.log(`client connected from ${sock.remoteAddress}`)
+  let buf = Buffer.alloc(0)
+  const queue = [] // pending incoming messages for SYNC_NEXT_MESSAGE
+  const timers = []
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms))
+  const every = (ms, fn) => timers.push(setInterval(fn, ms))
+  let alive = true
+
+  const send = (frame) => {
+    if (!alive) return
+    const hdr = Buffer.alloc(3)
+    hdr[0] = 0x3e
+    hdr.writeUInt16LE(frame.length, 1)
+    sock.write(Buffer.concat([hdr, frame]))
+  }
+  const rx = (raw, snr = 6 + Math.random() * 4, rssi = -70 - Math.random() * 30) =>
+    send(w().u8(Push.LogRxData).i8(snr * 4).i8(rssi).bytes(raw).get())
+
+  // Each message is logged as heard (RX log) before it is queued, as the firmware does. Further copies of the same
+  // packet, relayed along other paths, are heard a little later. A flooded packet's path lists the repeaters that
+  // relayed it, nearest the sender first.
+  const echoes = (packets) => packets.slice(1).forEach((p, i) => later(900 * (i + 1), () => rx(p, 2 + Math.random() * 6)))
+  const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()]) => {
+    const payload = Buffer.concat([Buffer.of(self.publicKey[0], from.publicKey[0]), crypto.randomBytes(2 + 32)])
+    const packets = copies.map((hops) => w().u8((2 << 2) | 1).u8(hops.length).bytes(hops).bytes(payload).get())
+    rx(packets[0])
+    echoes(packets)
+    queue.push(w().u8(Resp.ContactMsgRecvV3).i8(7.5 * 4).u16(0).bytes(from.publicKey.subarray(0, 6))
+      .u8(copies[0].length).u8(txtType).u32(now()).str(text).get())
+    send(Buffer.of(Push.MsgWaiting))
+  }
+  const queueChannel = (idx, sender, text, copies = [[0x3a]]) => {
+    const ts = now()
+    const packets = copies.map((hops) => groupPacket(channels[idx].secret, ts, sender, text, hops))
+    rx(packets[0])
+    echoes(packets)
+    queue.push(w().u8(Resp.ChannelMsgRecvV3).i8(6.25 * 4).u16(0).u8(idx).u8(copies[0].length).u8(0).u32(ts)
+      .str(`${sender}: ${text}`).get())
+    send(Buffer.of(Push.MsgWaiting))
+  }
+
+  // Background traffic once the app has started a session.
+  const startTraffic = () => {
+    queueDm(contacts[0], 'Hey! Are you on the mesh today?', 0, [[0x3a], [0x7c]])
+    queueChannel(0, 'Bob', 'Morning all 👋 anyone hearing the ridge repeater?', [[0x7c], [0x9d, 0x3a], [0x7c, 0x3a]])
+    queueChannel(0, 'Alice', `@[${self.name}] can you hear me from town?`)
+    every(5000, () => {
+      noise = Math.max(-120, Math.min(-100, noise + (Math.random() - 0.5) * 3))
+      const live = contacts.filter((x) => !x.stale)
+      const c = live[Math.floor(Math.random() * live.length)]
+      const hops = c.outPathLen === 0xff ? [0x3a, 0x7c] : [...c.outPath].reverse()
+      rx(advertPacket(c, hops))
+      c.lastAdvert = now()
+      send(w().u8(Push.Advert).bytes(c.publicKey).get())
+      stats.recv++
+    })
+    // Other packets passing through: acks, requests, path replies, and direct packets on someone else's stored route.
+    const peer = (dest, src, type, route, hops) =>
+      w().u8((type << 2) | route).u8(hops.length).bytes(hops).bytes(Buffer.concat([Buffer.of(dest, src), crypto.randomBytes(18)])).get()
+    const chatter = [
+      () => w().u8((3 << 2) | 1).u8(2).bytes([0x7c, 0x3a]).bytes(crypto.randomBytes(4)).get(), // flooded ack
+      () => peer(0x3a, 0xa1, 0, 1, [0x7c]), // Alice asks Ridge for status, via Harbour
+      () => peer(0xb0, 0xe7, 8, 1, [0x7c, 0x9d]), // Weather Station returns a path to Bob
+      () => peer(0xe7, 0xb0, 2, 2, [0x7c]), // Bob messages Weather Station on a stored route, Harbour next
+      () => peer(0xb0, 0x52, 1, 2, []), // Town Room answers Bob, last hop
+    ]
+    every(3500, () => {
+      rx(chatter[Math.floor(Math.random() * chatter.length)](), -2 + Math.random() * 12)
+      stats.recv++
+    })
+    every(30000, () => {
+      const lines = ['Testing from the hill, 3 hops out', 'Signal is great this morning', 'Anyone near the harbour?', 'Battery swap done ✅']
+      queueChannel(Math.random() < 0.7 ? 0 : 1, Math.random() < 0.5 ? 'Bob' : 'Alice', lines[Math.floor(Math.random() * lines.length)])
+    })
+    later(12000, () => {
+      if (self.manualAddContacts && !byPrefix(discoverable.publicKey.subarray(0, 6))) {
+        rx(advertPacket(discoverable, [0x7c]))
+        send(contactFrame(Push.NewAdvert, { ...discoverable, lastAdvert: now() }))
+      }
+    })
+  }
+
+  const remote = (frame, tag, delay = 700) => later(delay, () => send(frame))
+
+  function handle(f) {
+    const code = f[0]
+    switch (code) {
+      case Cmd.DeviceQuery:
+        return send(w().u8(Resp.DeviceInfo).u8(14).u8(350 / 2).u8(MAX_CHANNELS).u32(self.blePin).cstr('13 Dec 2026', 12)
+          .cstr('Mock LoRa Board', 40).cstr('v1.14.0-mock', 20).u8(self.clientRepeat).u8(self.pathHashMode).get())
+      case Cmd.AppStart:
+        send(w().u8(Resp.SelfInfo).u8(self.advType).i8(self.txPower).i8(self.maxTxPower).bytes(self.publicKey)
+          .i32(self.lat * 1e6).i32(self.lon * 1e6).u8(self.multiAcks).u8(self.advertLocPolicy).u8(self.telemetry)
+          .u8(self.manualAddContacts).u32(Math.round(self.freq * 1000)).u32(Math.round(self.bw * 1000)).u8(self.sf).u8(self.cr)
+          .str(self.name).get())
+        return
+      case Cmd.GetDeviceTime:
+        return send(w().u8(Resp.CurrTime).u32(now()).get())
+      case Cmd.SetDeviceTime:
+        return send(ok())
+      case Cmd.GetContacts: {
+        const since = f.length >= 5 ? f.readUInt32LE(1) : 0
+        const list = contacts.filter((c) => c.lastMod > since)
+        send(w().u8(Resp.ContactsStart).u32(list.length).get())
+        for (const c of list) send(contactFrame(Resp.Contact, c))
+        send(w().u8(Resp.EndOfContacts).u32(Math.max(0, ...contacts.map((c) => c.lastMod))).get())
+        return
+      }
+      case Cmd.GetContactByKey: {
+        const c = byPrefix(f.subarray(1, 33))
+        return send(c ? contactFrame(Resp.Contact, c) : err(ERR_NOT_FOUND))
+      }
+      case Cmd.AddUpdateContact: {
+        const key = f.subarray(1, 33)
+        let c = byPrefix(key)
+        if (!c) {
+          c = { publicKey: Buffer.from(key) }
+          contacts.push(c)
+        }
+        Object.assign(c, {
+          type: f[33], flags: f[34], outPathLen: f[35], outPath: Buffer.from(f.subarray(36, 36 + (f[35] === 0xff ? 0 : f[35] & 63))),
+          name: cstrAt(f, 100, 32), lastAdvert: f.readUInt32LE(132), lat: f.length >= 140 ? f.readInt32LE(136) / 1e6 : 0,
+          lon: f.length >= 144 ? f.readInt32LE(140) / 1e6 : 0, lastMod: now(),
+        })
+        return send(ok())
+      }
+      case Cmd.RemoveContact: {
+        const i = contacts.findIndex((c) => c.publicKey.equals(f.subarray(1, 33)))
+        if (i < 0) return send(err(ERR_NOT_FOUND))
+        contacts.splice(i, 1)
+        return send(ok())
+      }
+      case Cmd.ResetPath: {
+        const c = byPrefix(f.subarray(1, 33))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        c.outPathLen = 0xff
+        c.outPath = Buffer.alloc(0)
+        c.lastMod = now()
+        return send(ok())
+      }
+      case Cmd.ShareContact:
+      case Cmd.ImportContact:
+      case Cmd.SendSelfAdvert:
+      case Cmd.SetDevicePin:
+      case Cmd.SetFloodScopeKey:
+      case Cmd.FactoryReset:
+      case Cmd.SignData:
+      case Cmd.ImportPrivateKey:
+        if (code === Cmd.SetDevicePin) self.blePin = f.readUInt32LE(1)
+        return send(ok())
+      case Cmd.ExportContact:
+        return send(w().u8(Resp.ExportContact).bytes(advertPacket((f.length > 1 && byPrefix(f.subarray(1, 33))) || { ...self, type: 1 }, []).subarray(2)).get())
+      case Cmd.ExportPrivateKey:
+        return send(w().u8(Resp.PrivateKey).bytes(self.privateKey).get())
+      case Cmd.SetAdvertName:
+        self.name = f.subarray(1).toString('utf8')
+        return send(ok())
+      case Cmd.SetAdvertLatLon:
+        self.lat = f.readInt32LE(1) / 1e6
+        self.lon = f.readInt32LE(5) / 1e6
+        return send(ok())
+      case Cmd.SetRadioTxPower:
+        self.txPower = f.readInt8(1)
+        return send(ok())
+      case Cmd.SetRadioParams:
+        self.freq = f.readUInt32LE(1) / 1000
+        self.bw = f.readUInt32LE(5) / 1000
+        self.sf = f[9]
+        self.cr = f[10]
+        if (f.length > 11) self.clientRepeat = f[11]
+        return send(ok())
+      case Cmd.SetOtherParams:
+        self.manualAddContacts = f[1]
+        self.telemetry = f[2]
+        self.advertLocPolicy = f[3]
+        self.multiAcks = f[4]
+        return send(ok())
+      case Cmd.SetTuningParams:
+        self.tuning = { rxDelay: f.readUInt32LE(1) / 1000, af: f.readUInt32LE(5) / 1000 }
+        return send(ok())
+      case Cmd.GetTuningParams:
+        return send(w().u8(Resp.TuningParams).u32(self.tuning.rxDelay * 1000).u32(self.tuning.af * 1000).get())
+      case Cmd.GetAutoAddConfig:
+        return send(w().u8(Resp.AutoAddConfig).u8(self.autoAdd.config).u8(self.autoAdd.maxHops).get())
+      case Cmd.SetAutoAddConfig:
+        self.autoAdd = { config: f[1], maxHops: f[2] }
+        return send(ok())
+      case Cmd.GetCustomVars:
+        return send(w().u8(Resp.CustomVars).str(Object.entries(self.customVars).map(([k, v]) => `${k}:${v}`).join(',')).get())
+      case Cmd.SetCustomVar: {
+        const [k, v] = f.subarray(1).toString('utf8').split(':')
+        if (!(k in self.customVars)) return send(err(ERR_ILLEGAL_ARG))
+        self.customVars[k] = v
+        return send(ok())
+      }
+      case Cmd.GetAllowedRepeatFreq:
+        return send(w().u8(Resp.AllowedRepeatFreq).u32(433000).u32(433200).u32(869400).u32(869650).u32(918000).u32(918200).get())
+      case Cmd.SetPathHashMode:
+        self.pathHashMode = f[2]
+        return send(ok())
+      case Cmd.GetDefaultFloodScope:
+        return send(self.floodScope ? w().u8(Resp.DefaultFloodScope).cstr(self.floodScope.name, 31).bytes(self.floodScope.key).get() : Buffer.of(Resp.DefaultFloodScope))
+      case Cmd.SetDefaultFloodScope:
+        self.floodScope = f.length >= 48 ? { name: cstrAt(f, 1, 31), key: Buffer.from(f.subarray(32, 48)) } : null
+        return send(ok())
+      case Cmd.GetBattAndStorage:
+        return send(w().u8(Resp.BattAndStorage).u16(3950 + Math.floor(Math.random() * 20)).u32(412).u32(1984).get())
+      case Cmd.GetStats: {
+        const t = f[1]
+        if (t === 0) return send(w().u8(Resp.Stats).u8(0).u16(3961).u32(Math.floor((Date.now() - stats.start) / 1000) + 7200).u16(0).u8(0).get())
+        if (t === 1) return send(w().u8(Resp.Stats).u8(1).i16(Math.round(noise)).i8(-88).i8(8.5 * 4).u32(412).u32(1630).get())
+        return send(w().u8(Resp.Stats).u8(2).u32(stats.recv).u32(stats.sent).u32(stats.sentFlood).u32(stats.sentDirect)
+          .u32(stats.recvFlood).u32(stats.recvDirect).u32(4).get())
+      }
+      case Cmd.GetChannel: {
+        const idx = f[1]
+        if (idx >= MAX_CHANNELS) return send(err(ERR_NOT_FOUND))
+        return send(w().u8(Resp.ChannelInfo).u8(idx).cstr(channels[idx].name, 32).bytes(channels[idx].secret).get())
+      }
+      case Cmd.SetChannel: {
+        const idx = f[1]
+        if (idx >= MAX_CHANNELS) return send(err(ERR_NOT_FOUND))
+        channels[idx] = { name: cstrAt(f, 2, 32), secret: Buffer.from(f.subarray(34, 50)) }
+        return send(ok())
+      }
+      case Cmd.SyncNextMessage:
+        return send(queue.shift() ?? Buffer.of(Resp.NoMoreMessages))
+      case Cmd.SendTxtMsg: {
+        const txtType = f[1]
+        const attempt = f[2]
+        const c = byPrefix(f.subarray(7, 13))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        const text = f.subarray(13).toString('utf8')
+        const tag = newTag()
+        const flood = c.outPathLen === 0xff
+        send(sent(tag, flood))
+        stats.sent++
+        // Bob is far away: his first attempt is lost, the retry gets through.
+        if (c.name === 'Bob' && attempt === 0) return
+        later(600 + Math.random() * 900, () => send(w().u8(Push.SendConfirmed).u32(tag).u32(800 + Math.floor(Math.random() * 1200)).get()))
+        if (txtType === 1 && c.type !== 1) later(1500, () => queueDm(c, cliReply(text), 1))
+        else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
+        return
+      }
+      case Cmd.SendChannelTxtMsg: {
+        const idx = f[2]
+        const ts = f.readUInt32LE(3)
+        const text = f.subarray(7).toString('utf8')
+        if (idx >= MAX_CHANNELS || !channels[idx].name) return send(err(ERR_NOT_FOUND))
+        send(ok())
+        stats.sent++
+        // Two repeaters rebroadcast it, which the app counts as "heard N repeats".
+        later(500, () => rx(groupPacket(channels[idx].secret, ts, self.name, text, [0x3a])))
+        later(1300, () => rx(groupPacket(channels[idx].secret, ts, self.name, text, [0x3a, 0x7c])))
+        return
+      }
+      case Cmd.SendChannelData:
+        return send(ok())
+      case Cmd.SendLogin: {
+        const c = byPrefix(f.subarray(1, 33))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        const pw = f.subarray(33).toString('utf8')
+        send(sent(newTag(), false, 4000))
+        const admin = pw === 'admin'
+        const okLogin = admin || pw === '' || (c.type === 3 && pw === 'hello')
+        if (okLogin) logins.set(c.publicKey.toString('hex'), admin)
+        return remote(w().u8(okLogin ? Push.LoginSuccess : Push.LoginFail).u8(admin ? 1 : 0).bytes(c.publicKey.subarray(0, 6))
+          .u32(now()).u8(admin ? 3 : c.type === 3 && pw === 'hello' ? 2 : 0).u8(1).get())
+      }
+      case Cmd.Logout:
+        logins.delete(f.subarray(1, 33).toString('hex'))
+        return send(ok())
+      case Cmd.HasConnection:
+        return send(logins.has(f.subarray(1, 33).toString('hex')) ? ok() : err(ERR_NOT_FOUND))
+      case Cmd.SendStatusReq: {
+        const c = byPrefix(f.subarray(1, 33))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        send(sent(newTag(), false))
+        return remote(w().u8(Push.StatusResponse).u8(0).bytes(c.publicKey.subarray(0, 6)).bytes(statusData()).get())
+      }
+      case Cmd.SendTelemetryReq: {
+        if (f.length < 36) return remote(w().u8(Push.TelemetryResponse).u8(0).bytes(self.publicKey.subarray(0, 6)).bytes(telemetry(null)).get(), 0, 100)
+        const c = byPrefix(f.subarray(4, 36))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        send(sent(newTag(), false))
+        return remote(w().u8(Push.TelemetryResponse).u8(0).bytes(c.publicKey.subarray(0, 6)).bytes(telemetry(c)).get())
+      }
+      case Cmd.SendBinaryReq: {
+        const c = byPrefix(f.subarray(1, 33))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        const req = f.subarray(33)
+        const tag = newTag()
+        send(sent(tag, false))
+        let data = Buffer.alloc(0)
+        if (req[0] === 0x06) {
+          const prefixLen = req[6] || 6
+          const ns = contacts.filter((x) => x !== c && x.type === 2).concat(contacts.filter((x) => x.type === 1).slice(0, 2))
+          const nw = w().u16(ns.length).u16(ns.length)
+          ns.forEach((n, i) => nw.bytes(n.publicKey.subarray(0, prefixLen)).u32(30 + i * 140).i8((9 - i * 3.5) * 4))
+          data = nw.get()
+        } else if (req[0] === 0x05) {
+          data = w().bytes(self.publicKey.subarray(0, 6)).u8(3).bytes(contacts[0].publicKey.subarray(0, 6)).u8(2)
+            .bytes(contacts[1].publicKey.subarray(0, 6)).u8(1).get()
+        }
+        return remote(w().u8(Push.BinaryResponse).u8(0).u32(tag).bytes(data).get())
+      }
+      case Cmd.SendPathDiscoveryReq: {
+        const c = byPrefix(f.subarray(2, 34))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        send(sent(newTag(), true, 5000))
+        const out = c.type === 2 && c.publicKey[0] === 0x3a ? [] : [0x3a]
+        return later(1200, () => {
+          c.outPathLen = out.length
+          c.outPath = Buffer.from(out)
+          c.lastMod = now()
+          send(w().u8(Push.PathDiscoveryResponse).u8(0).bytes(c.publicKey.subarray(0, 6)).u8(out.length).bytes(out)
+            .u8(out.length).bytes([...out].reverse()).get())
+          send(w().u8(Push.PathUpdated).bytes(c.publicKey).get())
+        })
+      }
+      case Cmd.SendTracePath: {
+        const tag = f.readUInt32LE(1)
+        const auth = f.readUInt32LE(5)
+        const flags = f[9]
+        const path = f.subarray(10)
+        const hops = path.length >> (flags & 3)
+        if (!hops) return send(err(ERR_ILLEGAL_ARG))
+        send(sent(tag, false, 2500))
+        const snrs = Array.from({ length: hops }, (_, i) => (10 - i * 2.75 - Math.random()) * 4)
+        return remote(w().u8(Push.TraceData).u8(0).u8(path.length).u8(flags).u32(tag).u32(auth).bytes(path)
+          .bytes(Buffer.from(Int8Array.from(snrs.map(Math.round)).buffer)).i8(8.25 * 4).get(), tag, 900)
+      }
+      case Cmd.GetAdvertPath: {
+        const c = byPrefix(f.subarray(2, 34))
+        if (!c) return send(err(ERR_NOT_FOUND))
+        return send(w().u8(Resp.AdvertPath).u32(c.lastAdvert).u8(c.outPathLen === 0xff ? 0 : c.outPathLen).bytes(c.outPath).get())
+      }
+      case Cmd.SignStart:
+        return send(w().u8(Resp.SignStart).u8(0).u32(8192).get())
+      case Cmd.SignFinish:
+        return send(w().u8(Resp.Signature).bytes(crypto.randomBytes(64)).get())
+      case Cmd.RunCliCommand:
+        return send(w().u8(Resp.CliReply).str(cliReply(f.subarray(1).toString('utf8'))).get())
+      case Cmd.Reboot:
+        console.log('reboot requested: dropping connection')
+        return sock.destroy()
+      default:
+        console.log(`unsupported command ${code}`)
+        return send(err(ERR_UNSUPPORTED))
+    }
+  }
+
+  let started = false
+  sock.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk])
+    while (buf.length >= 3) {
+      if (buf[0] !== 0x3c) {
+        buf = buf.subarray(1)
+        continue
+      }
+      const len = buf.readUInt16LE(1)
+      if (buf.length < 3 + len) break
+      const frame = buf.subarray(3, 3 + len)
+      buf = buf.subarray(3 + len)
+      try {
+        handle(frame)
+      } catch (e) {
+        console.error('handler error', e)
+        send(err(ERR_ILLEGAL_ARG))
+      }
+      if (!started && frame[0] === Cmd.AppStart) {
+        started = true
+        later(1500, startTraffic)
+      }
+    }
+  })
+  const stop = () => {
+    alive = false
+    timers.forEach((t) => (clearTimeout(t), clearInterval(t)))
+  }
+  sock.on('close', () => {
+    stop()
+    console.log('client disconnected')
+  })
+  sock.on('error', stop)
+})
+
+server.listen(PORT, '127.0.0.1', () => console.log(`mock MeshCore radio listening on 127.0.0.1:${PORT}`))

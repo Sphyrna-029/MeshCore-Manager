@@ -1,0 +1,33 @@
+import { db } from './db'
+import { toHex } from './meshcore/bytes'
+import type { Contact, LoginResult } from './meshcore/types'
+import { requireClient } from './session'
+import { useMesh } from '@/store/mesh'
+
+export async function savedPassword(contact: Contact): Promise<string | undefined> {
+  const deviceKey = useMesh.getState().deviceKey
+  if (!deviceKey) return undefined
+  return (await db.auth.get([deviceKey, toHex(contact.publicKey)]))?.password
+}
+
+/** Log in to a repeater, room server or sensor. Remembers the password when asked. */
+export async function loginTo(contact: Contact, password: string, remember: boolean): Promise<LoginResult> {
+  const res = await requireClient().login(contact.publicKey, password)
+  const key = toHex(contact.publicKey)
+  const deviceKey = useMesh.getState().deviceKey!
+  if (res.success) {
+    useMesh.getState().set({ logins: { ...useMesh.getState().logins, [key]: { ...res, at: Date.now() } } })
+    if (remember) await db.auth.put({ deviceKey, key, password })
+    else await db.auth.delete([deviceKey, key])
+  }
+  return res
+}
+
+export async function logoutFrom(contact: Contact) {
+  await requireClient().logout(contact.publicKey).catch(() => {})
+  const { [toHex(contact.publicKey)]: _gone, ...rest } = useMesh.getState().logins
+  useMesh.getState().set({ logins: rest })
+}
+
+export const roleName = (r: LoginResult) =>
+  r.isAdmin ? 'Admin' : r.aclPermissions !== undefined ? ['Guest', 'Read only', 'Read/write', 'Admin'][r.aclPermissions & 3] : 'Guest'

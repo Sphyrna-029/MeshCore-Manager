@@ -1,0 +1,61 @@
+import { useEffect } from 'react'
+import { toast } from 'sonner'
+import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Sidebar } from '@/components/Sidebar'
+import { useApplyTheme } from '@/hooks/useTheme'
+import { ChatsView } from '@/features/chats/ChatsView'
+import { ContactsView } from '@/features/contacts/ContactsView'
+import { MapView } from '@/features/map/MapView'
+import { ToolsView } from '@/features/tools/ToolsView'
+import { SettingsView } from '@/features/settings/SettingsView'
+import { ConnectDialog } from '@/features/connect/ConnectDialog'
+import { DevicePicker, PairingDialog } from '@/features/connect/DevicePicker'
+import { handleDeepLink } from '@/features/contacts/importLinks'
+import { autoConnect, loadCachedContacts } from '@/lib/session'
+import { loadNotes } from '@/store/notes'
+import { useMesh } from '@/store/mesh'
+import { useSettings } from '@/store/settings'
+import { useUi } from '@/store/ui'
+import { db } from '@/lib/db'
+
+export default function App() {
+  useApplyTheme()
+  const view = useUi((s) => s.view)
+
+  useEffect(() => {
+    void loadNotes()
+    // Show the last radio's saved history straight away, then try to reconnect.
+    void (async () => {
+      const last = await db.conversations.orderBy('[deviceKey+lastMessageAt]').last()
+      if (last && !useMesh.getState().deviceKey) {
+        useMesh.getState().set({ deviceKey: last.deviceKey })
+        await loadCachedContacts(last.deviceKey)
+      }
+      if (useSettings.getState().lastConnection) await autoConnect()
+    })()
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission()
+    return window.meshcore?.app.onDeepLink((url) => {
+      handleDeepLink(url).catch((e) => toast.error('Could not open link', { description: String(e?.message ?? e) }))
+    })
+  }, [])
+
+  return (
+    <TooltipProvider delayDuration={400}>
+      <div className="flex h-full">
+        <Sidebar />
+        <main className="min-w-0 flex-1">
+          {view === 'chats' && <ChatsView />}
+          {view === 'contacts' && <ContactsView />}
+          {view === 'map' && <MapView />}
+          {view === 'tools' && <ToolsView />}
+          {view === 'settings' && <SettingsView />}
+        </main>
+      </div>
+      <ConnectDialog />
+      <DevicePicker />
+      <PairingDialog />
+      <Toaster position="bottom-right" />
+    </TooltipProvider>
+  )
+}

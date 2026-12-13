@@ -1,0 +1,316 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import Dexie from 'dexie'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { ArrowDown, Bell, BellOff, MoreHorizontal, Search, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Avatar } from '@/components/NodeIcon'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Input } from '@/components/ui/input'
+import { useConvInfo } from '@/hooks/useConvInfo'
+import { db, touchConversation } from '@/lib/db'
+import { formatDay, relativeTime } from '@/lib/format'
+import { AdvType } from '@/lib/meshcore/constants'
+import { hopLabel } from '@/lib/meshcore/path'
+import { errorText, markRead, refreshChannels, requireClient } from '@/lib/session'
+import { logoutFrom, roleName } from '@/lib/remote'
+import { useMesh } from '@/store/mesh'
+import { useUi } from '@/store/ui'
+import { Composer } from './Composer'
+import { MessageBubble } from './MessageBubble'
+import { LoginForm } from '../remote/LoginForm'
+import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
+
+const PAGE = 200
+const GROUP_GAP_MS = 5 * 60_000
+
+export function ChatPane({ convKey }: { convKey: string }) {
+  const deviceKey = useMesh((s) => s.deviceKey)!
+  const status = useMesh((s) => s.status)
+  const selfName = useMesh((s) => s.selfInfo?.name)
+  const lastHeard = useMesh((s) => s.lastHeard)
+  const logins = useMesh((s) => s.logins)
+  const conv = useLiveQuery(() => db.conversations.get([deviceKey, convKey]), [deviceKey, convKey])
+  const info = useConvInfo(convKey, conv?.title)
+  const [limit, setLimit] = useState(PAGE)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [confirm, setConfirm] = useState<'clear' | 'remove' | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const [showJump, setShowJump] = useState(false)
+
+  const messages =
+    useLiveQuery(
+      () =>
+        db.messages
+          .where('[deviceKey+convKey+receivedAt]')
+          .between([deviceKey, convKey, Dexie.minKey], [deviceKey, convKey, Dexie.maxKey])
+          .reverse()
+          .limit(limit)
+          .toArray()
+          .then((rows) => rows.reverse()),
+      [deviceKey, convKey, limit],
+    ) ?? []
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return messages
+    return messages.filter((m) => m.text.toLowerCase().includes(q) || m.senderName?.toLowerCase().includes(q))
+  }, [messages, search])
+
+  // Mark read while open and focused.
+  useEffect(() => {
+    if (conv && (conv.unread > 0 || conv.mentions > 0) && document.hasFocus()) void markRead(convKey)
+  }, [conv?.unread, conv?.mentions, convKey])
+  useEffect(() => {
+    const onFocus = () => void markRead(convKey)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [convKey])
+
+  // Stick to the bottom when new messages arrive, unless the user scrolled up.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    if (atBottom.current) el.scrollTop = el.scrollHeight
+    else setShowJump(true)
+  }, [filtered.length])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    if (atBottom.current) setShowJump(false)
+    if (el.scrollTop < 40 && messages.length >= limit) setLimit((l) => l + PAGE)
+  }
+
+  const jump = () => {
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+    atBottom.current = true
+    setShowJump(false)
+  }
+
+  const mentionNames = useMemo(() => {
+    const names = new Set<string>()
+    for (const m of messages) if (m.direction === 'in' && m.senderName) names.add(m.senderName)
+    return [...names]
+  }, [messages])
+
+  if (!info) return null
+  const contact = info.contact
+  const isRoom = contact?.type === AdvType.Room
+  const isGroup = info.kind === 'channel' || isRoom
+  const login = info.keyHex ? logins[info.keyHex] : undefined
+  const online = status === 'connected'
+
+  const subtitle =
+    info.kind === 'channel'
+      ? info.isPublic
+        ? 'Public channel · anyone can read'
+        : 'Private channel'
+      : contact
+        ? [
+            isRoom ? 'Room server' : contact.type === AdvType.Repeater ? 'Repeater' : 'Companion',
+            hopLabel(contact.outPathLen),
+            lastHeard[info.keyHex] ? `heard ${relativeTime(lastHeard[info.keyHex])}` : contact.lastAdvert ? `advert ${relativeTime(contact.lastAdvert * 1000)}` : null,
+            isRoom && login ? `logged in · ${roleName(login)}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'Not in your contacts'
+
+  async function toggleMute() {
+    await touchConversation(deviceKey, convKey, (p) => ({ muted: !p.muted }))
+  }
+
+  async function clearHistory() {
+    await db.messages
+      .where('[deviceKey+convKey+receivedAt]')
+      .between([deviceKey, convKey, Dexie.minKey], [deviceKey, convKey, Dexie.maxKey])
+      .delete()
+    await touchConversation(deviceKey, convKey, () => ({ lastPreview: undefined, unread: 0, mentions: 0 }))
+    toast.success('History cleared')
+  }
+
+  async function removeChannel() {
+    if (!info?.channel) return
+    try {
+      await requireClient().deleteChannel(info.channel.index)
+      await refreshChannels()
+      useUi.getState().set({ activeConv: null })
+      toast.success(`Left ${info.channel.name}`)
+    } catch (e) {
+      toast.error('Could not remove channel', { description: errorText(e) })
+    }
+  }
+
+  let lastDay = ''
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <Avatar name={info.title} seed={info.keyHex} type={info.type} size={32} />
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold">{info.title}</h2>
+          <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+        {searchOpen ? (
+          <div className="flex items-center gap-1">
+            <Input
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search messages"
+              className="h-8 w-56"
+              onKeyDown={(e) => e.key === 'Escape' && (setSearch(''), setSearchOpen(false))}
+            />
+            <Button size="icon" variant="ghost" className="size-8" aria-label="Close search" onClick={() => (setSearch(''), setSearchOpen(false))}>
+              <X className="size-4" />
+            </Button>
+          </div>
+        ) : (
+          <Button size="icon" variant="ghost" className="size-8" aria-label="Search messages" onClick={() => setSearchOpen(true)}>
+            <Search className="size-4" />
+          </Button>
+        )}
+        <Button size="icon" variant="ghost" className="size-8" aria-label={conv?.muted ? 'Unmute' : 'Mute'} onClick={() => void toggleMute()}>
+          {conv?.muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" variant="ghost" className="size-8" aria-label="More">
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            {contact && (
+              <DropdownMenuItem onClick={() => useUi.getState().set({ view: 'contacts', detailKey: info.keyHex })}>
+                Contact details
+              </DropdownMenuItem>
+            )}
+            {isRoom && login && <DropdownMenuItem onClick={() => void logoutFrom(contact!)}>Log out of room</DropdownMenuItem>}
+            {info.channel && (
+              <>
+                <DropdownMenuItem onClick={() => setShareOpen(true)}>Share channel…</DropdownMenuItem>
+                <DropdownMenuItem disabled={!online} onClick={() => setRenameOpen(true)}>
+                  Rename…
+                </DropdownMenuItem>
+              </>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setConfirm('clear')}>Clear history on this computer</DropdownMenuItem>
+            {info.channel && (
+              <DropdownMenuItem variant="destructive" disabled={!online} onClick={() => setConfirm('remove')}>
+                Remove channel from radio
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+
+      {isRoom && contact && !login && online && (
+        <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-4 py-2">
+          <span className="text-sm text-muted-foreground">Log in to receive posts from this room.</span>
+          <LoginForm contact={contact} compact />
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1">
+        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto py-4">
+          {filtered.length === 0 && (
+            <p className="mt-10 text-center text-sm text-muted-foreground">
+              {search ? 'No messages match.' : info.kind === 'channel' ? 'No messages in this channel yet.' : 'No messages yet. Say hello.'}
+            </p>
+          )}
+          {filtered.map((m, i) => {
+            const prev = filtered[i - 1]
+            const day = formatDay(m.receivedAt)
+            const newDay = day !== lastDay
+            lastDay = day
+            const showName =
+              newDay ||
+              !prev ||
+              prev.direction !== m.direction ||
+              prev.senderName !== m.senderName ||
+              m.receivedAt - prev.receivedAt > GROUP_GAP_MS
+            return (
+              <Fragment key={m.id}>
+                {newDay && (
+                  <div className="my-3 flex items-center gap-3 px-4 text-xs text-muted-foreground">
+                    <div className="h-px flex-1 bg-border" />
+                    {day}
+                    <div className="h-px flex-1 bg-border" />
+                  </div>
+                )}
+                <MessageBubble m={m} showName={showName} isGroup={isGroup} isPublic={info.isPublic} selfName={selfName} highlight={search || undefined} />
+              </Fragment>
+            )
+          })}
+        </div>
+        {showJump && (
+          <Button size="sm" variant="outline" className="absolute right-4 bottom-3 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" onClick={jump}>
+            <ArrowDown className="size-4" /> Latest
+          </Button>
+        )}
+      </div>
+
+      <Composer
+        convKey={convKey}
+        disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}
+        placeholder={
+          !online
+            ? 'Connect a radio to send'
+            : info.kind === 'channel'
+              ? `Message ${info.title}`
+              : isRoom && !login
+                ? 'Log in to post'
+                : `Message ${info.title}`
+        }
+        mentionNames={isGroup ? mentionNames : undefined}
+      />
+
+      <ShareChannelDialog channel={shareOpen ? (info.channel ?? null) : null} onOpenChange={setShareOpen} />
+      <RenameChannelDialog channel={renameOpen ? (info.channel ?? null) : null} onOpenChange={setRenameOpen} />
+      <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirm === 'remove' ? `Remove ${info.title}?` : 'Clear history?'}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm === 'remove'
+                ? 'The channel is removed from the radio. You can re-join later with its name or link. Saved messages stay on this computer.'
+                : 'Messages in this conversation are deleted from this computer. This cannot be undone.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => void (confirm === 'remove' ? removeChannel() : clearHistory())}
+            >
+              {confirm === 'remove' ? 'Remove' : 'Clear'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
