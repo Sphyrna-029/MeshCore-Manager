@@ -121,6 +121,10 @@ npm run typecheck
 npm test
 ```
 
+## License
+
+MIT, see [LICENSE](LICENSE).
+
 ## Credits
 
 The coverage model, vector tile reader, profile chart and 3D layers are ported from
