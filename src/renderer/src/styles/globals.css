@@ -6,11 +6,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The line under a row of tabs. Drawn inside the row, so a row that scrolls sideways has nothing poking out below. */
-@utility tab-rule {
-  box-shadow: inset 0 -1px 0 var(--border);
-}
-
 /*
  * Palette: "Cloud Canvas" (light) from no-slop-ui references/colour-palettes.md.
  * Dark follows KDE Breeze Dark, the CachyOS desktop default: grey surfaces and a

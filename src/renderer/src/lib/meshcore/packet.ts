@@ -91,7 +91,7 @@ export function describePacket(p: DecodedPacket): string {
   if (p.advert?.name) parts.push(`"${p.advert.name}"`)
   if (p.channelHash !== undefined) parts.push(`ch ${p.channelHash.toString(16).padStart(2, '0')}`)
   if (p.destHash !== undefined) parts.push(`${hex2(p.srcHash!)}→${hex2(p.destHash)}`)
-  return parts.join(', ')
+  return parts.join(' · ')
 }
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0')

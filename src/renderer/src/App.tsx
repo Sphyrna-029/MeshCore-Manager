@@ -3,7 +3,6 @@ import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Sidebar } from '@/components/Sidebar'
-import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { MobileTabBar, MobileTopBar } from '@/components/MobileNav'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useApplyTheme } from '@/hooks/useTheme'
@@ -54,14 +53,11 @@ export default function App() {
       <div className="flex h-full flex-col md:flex-row">
         {mobile ? bars && <MobileTopBar /> : <Sidebar />}
         <main className="min-h-0 min-w-0 flex-1">
-          {/* Keyed by view, so opening another screen clears a failure. */}
-          <ErrorBoundary key={view} scope="view">
-            {view === 'chats' && <ChatsView />}
-            {view === 'contacts' && <ContactsView />}
-            {view === 'map' && <MapView />}
-            {view === 'tools' && <ToolsView />}
-            {view === 'settings' && <SettingsView />}
-          </ErrorBoundary>
+          {view === 'chats' && <ChatsView />}
+          {view === 'contacts' && <ContactsView />}
+          {view === 'map' && <MapView />}
+          {view === 'tools' && <ToolsView />}
+          {view === 'settings' && <SettingsView />}
         </main>
         {bars && <MobileTabBar />}
       </div>

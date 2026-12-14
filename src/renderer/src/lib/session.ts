@@ -570,7 +570,7 @@ function onRxLog(snr: number, rssi: number, raw: Uint8Array) {
       const plain = decryptGroupPayload(ch.secret, packet.payload.subarray(1))
       if (!plain) continue
       const g = parseGroupText(plain)
-      note = `${ch.name}, ${g.sender}: ${g.text}`
+      note = `${ch.name} · ${g.sender}: ${g.text}`
       sender = g.sender
       channel = ch.name
       const key = `${channelConv(ch.secret)}|${g.timestamp}|${g.text}`

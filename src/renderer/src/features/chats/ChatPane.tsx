@@ -140,17 +140,17 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const subtitle =
     info.kind === 'channel'
       ? info.isPublic
-        ? 'Public channel, anyone can read'
+        ? 'Public channel · anyone can read'
         : 'Private channel'
       : contact
         ? [
             isRoom ? 'Room server' : contact.type === AdvType.Repeater ? 'Repeater' : 'Companion',
             hopLabel(contact.outPathLen),
             lastHeard[info.keyHex] ? `heard ${relativeTime(lastHeard[info.keyHex])}` : contact.lastAdvert ? `advert ${relativeTime(contact.lastAdvert * 1000)}` : null,
-            isRoom && login ? `logged in as ${roleName(login).toLowerCase()}` : null,
+            isRoom && login ? `logged in · ${roleName(login)}` : null,
           ]
             .filter(Boolean)
-            .join(', ')
+            .join(' · ')
         : 'Not in your contacts'
 
   async function toggleMute() {

@@ -173,7 +173,7 @@ export function ConversationList() {
                   {r.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}
                   <span className="ml-auto shrink-0 text-xs text-muted-foreground">{r.at ? timeLabel(r.at, use24h) : ''}</span>
                 </div>
-                <div className="flex min-h-4 items-center gap-2">
+                <div className="flex items-center gap-2">
                   <span className="truncate text-xs text-muted-foreground">{r.preview ?? (r.type === 'channel' ? 'No messages yet' : r.type === AdvType.Room ? 'No posts yet' : '')}</span>
                   {r.mentions > 0 && <AtSign className="ml-auto size-3.5 shrink-0 text-mention" aria-label="Mentioned" />}
                   {r.unread > 0 && (

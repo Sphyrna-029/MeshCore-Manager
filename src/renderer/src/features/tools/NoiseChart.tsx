@@ -79,8 +79,9 @@ export function NoiseChart({ samples, use24h }: { samples: NoiseSample[]; use24h
         >
           <div className="text-muted-foreground">{fmt(h.at)}</div>
           <div className="font-mono">noise {h.noiseFloor} dBm</div>
-          <div className="font-mono text-muted-foreground">last RSSI {h.rssi} dBm</div>
-          <div className="font-mono text-muted-foreground">SNR {h.snr.toFixed(1)} dB</div>
+          <div className="font-mono text-muted-foreground">
+            last RSSI {h.rssi} · SNR {h.snr.toFixed(1)}
+          </div>
         </div>
       )}
     </div>

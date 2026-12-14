@@ -55,7 +55,7 @@ export function SettingsView() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Settings" subtitle={online ? 'Radio settings are saved on the device' : 'Connect a radio to change its settings'} />
-      <div className="tab-rule flex gap-5 overflow-x-auto px-4 pt-3 text-sm pointer-coarse:[scrollbar-width:none] md:px-6" role="tablist">
+      <div className="flex gap-5 overflow-x-auto border-b px-4 pt-3 text-sm pointer-coarse:[scrollbar-width:none] md:px-6" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -64,7 +64,7 @@ export function SettingsView() {
             disabled={t.needsRadio && !online}
             onClick={() => setTab(t.id)}
             className={cn(
-              'shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
+              '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
               current === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
@@ -187,8 +187,7 @@ function DeviceTab() {
                 toast.success('Public key copied')
               }}
             >
-              {/* 32 characters a line: the key splits into two even halves. */}
-              <span className="max-w-[32ch]">{keyHex}</span>
+              {keyHex}
               <Copy className="mt-0.5 size-3 shrink-0" />
             </button>
             <Button
@@ -237,7 +236,7 @@ function DeviceTab() {
             <span className="text-muted-foreground">protocol v{info?.firmwareVer}</span>
           </dd>
           <dt className="text-muted-foreground">Battery</dt>
-          <dd>{battery ? `${(battery.milliVolts / 1000).toFixed(2)} V, about ${batteryPercent(battery.milliVolts)}%` : '–'}</dd>
+          <dd>{battery ? `${(battery.milliVolts / 1000).toFixed(2)} V · about ${batteryPercent(battery.milliVolts)}%` : '–'}</dd>
           {battery?.totalKb ? (
             <>
               <dt className="text-muted-foreground">Storage</dt>
@@ -529,7 +528,7 @@ function RadioTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Change radio settings?</AlertDialogTitle>
             <AlertDialogDescription>
-              {f} MHz, {bw} kHz, SF{sf}, CR 4/{cr}. If these don't match your mesh, you will stop hearing other nodes until you change them back.
+              {f} MHz · {bw} kHz · SF{sf} · CR 4/{cr}. If these don't match your mesh, you will stop hearing other nodes until you change them back.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
