@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { Feature, FeatureCollection } from 'geojson'
-import { Activity, Crosshair, Footprints, List, Mountain, Radar, Search, X } from 'lucide-react'
+import { Activity, Crosshair, Footprints, List, MessagesSquare, Mountain, Radar, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { Input } from '@/components/ui/input'
@@ -37,6 +37,12 @@ import { isTracked, startTracking, stopTracking, useTracking, useTracks } from '
 import { useSettings } from '@/store/settings'
 import type { TrackPoint } from '@/lib/db'
 import { TRAIL_MS, createTraffic, type TrafficLayer } from './traffic'
+import { selectChatMessage, setChatMap, useChatMap } from '@/store/chatMap'
+import { ChatMapButton, ChatMapPanel, bubbleText } from './ChatMapPanel'
+import { createChatBubbles } from './chatBubbles'
+import { useChatMapData } from './useChatMapData'
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // MapLibre only derives its worker URL when served over http(s); the packaged app loads from file://.
 maplibregl.setWorkerUrl(workerUrl)
@@ -341,9 +347,15 @@ export function MapView() {
   const trackedCount = Object.keys(trackedNodes).length
   const trackingMin = useTracking((s) => s.min)
   const trackingList = trackedCount > 0 && !trackingMin
+  const chatOn = useChatMap((s) => s.on)
+  const chatMin = useChatMap((s) => s.min)
+  const chatPlaying = useChatMap((s) => s.playing)
+  const chatList = chatOn && !chatMin
   /** A tool panel is open: a column on the right, or a sheet over the map on a phone. */
-  const docked = sites.length > 0 || !!profile.a || !!route || trafficList || trackingList
+  const docked = sites.length > 0 || !!profile.a || !!route || trafficList || trackingList || chatList
   const tracks = useTracks()
+  const chat = useChatMapData(chatOn, tracks)
+  const chatBubbles = useRef<ReturnType<typeof createChatBubbles> | null>(null)
   const use24h = useSettings((s) => s.use24h)
   const notes = useNotes((s) => s.notes)
   const traffic = useRef<TrafficLayer | null>(null)
@@ -395,6 +407,7 @@ export function MapView() {
     const is3dNow = () => useCoverage.getState().view3d
     layers3d.current = { coverage: createCoverage3d(m, is3dNow, 'planning-line'), profile: createProfile3d(m, is3dNow, 'planning-points') }
     traffic.current = createTraffic(m)
+    chatBubbles.current = createChatBubbles(m, selectChatMessage)
     m.on('contextmenu', (e) => setMenu({ x: e.point.x, y: e.point.y, lng: e.lngLat.lng, lat: e.lngLat.lat }))
     m.on('click', () => setMenu(null))
     m.on('movestart', () => setMenu(null))
@@ -421,6 +434,8 @@ export function MapView() {
     return () => {
       traffic.current?.destroy()
       traffic.current = null
+      chatBubbles.current?.destroy()
+      chatBubbles.current = null
       m.remove()
       map.current = null
       layers3d.current = null
@@ -562,6 +577,58 @@ export function MapView() {
       layer.clear()
     }
   }, [trafficOn, ready])
+
+  // Chat on the map: a bubble per sender, at where they were.
+  useEffect(() => {
+    const layer = chatBubbles.current
+    if (!layer || !ready) return
+    layer.set(
+      chatOn
+        ? chat.bubbles.map(({ message: m, place, open, selected }) => ({
+            who: m.who!,
+            id: m.id,
+            lon: place.lon,
+            lat: place.lat,
+            name: chat.nameOf(m),
+            text: bubbleText(m.text),
+            time: formatClock(m.at, use24h),
+            out: m.out,
+            open,
+            selected,
+          }))
+        : [],
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatOn, chat.bubbles, ready, use24h, notes, contacts])
+
+  // Frame a conversation's senders when it is first shown.
+  const chatFramed = useRef<string | null>(null)
+  const chatPlaced = chat.messages.filter((x) => x.place)
+  useEffect(() => {
+    const m = map.current
+    if (!chatOn) chatFramed.current = null
+    if (!m || !ready || !chatOn || !chat.convKey || !chatPlaced.length || chatFramed.current === chat.convKey) return
+    chatFramed.current = chat.convKey
+    const points = chatPlaced.map((x) => [x.place!.lon, x.place!.lat] as [number, number])
+    const bounds = points.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds(points[0], points[0]))
+    // Room for the bubbles, which stand above their points and are up to 220 px wide. On a desktop, also for the buttons
+    // at the top; phones already pad the map for those and for the sheet.
+    const padding = mobile ? { top: 80, bottom: 16, left: 40, right: 40 } : { top: 160, bottom: 40, left: 130, right: 130 }
+    m.fitBounds(bounds, { padding, maxZoom: 13, duration: reducedMotion() ? 0 : 800, pitch: m.getPitch() })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatOn, chat.convKey, chatPlaced.length, ready])
+
+  // Bring the message picked in the list or the replay into view. A replay only moves the map when it has to.
+  const chatShown = chat.following ? undefined : chat.messages[chat.cursor]
+  useEffect(() => {
+    const m = map.current
+    const place = chatShown?.place
+    if (!m || !ready || !place) return
+    const at: [number, number] = [place.lon, place.lat]
+    if (chatPlaying && m.getBounds().contains(at)) return
+    m.easeTo({ center: at, zoom: Math.max(m.getZoom(), 10), duration: reducedMotion() ? 0 : 600 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatShown?.id, ready])
 
   // Frame a route when it is shown.
   useEffect(() => {
@@ -1063,6 +1130,7 @@ export function MapView() {
     route && (
       <RoutePanel key="route" onFocus={(lat, lon) => map.current?.flyTo({ center: [lon, lat], zoom: Math.max(map.current.getZoom(), 12), duration: 600 })} />
     ),
+    chatList && <ChatMapPanel key="chat" data={chat} />,
     trafficList && <TrafficPanel key="traffic" />,
     trackingList && <TrackingPanel key="tracking" onShow={showTrack} />,
     sites.length > 0 && <CoveragePanel key="coverage" />,
@@ -1171,7 +1239,19 @@ export function MapView() {
               <Activity className="size-4" />
               Traffic
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn('h-8 bg-card', chatOn && 'border-primary text-primary')}
+              aria-pressed={chatOn}
+              onClick={() => setChatMap(!chatOn)}
+              title={chatOn ? 'Stop showing chat on the map' : 'Show messages where their senders were'}
+            >
+              <MessagesSquare className="size-4" />
+              Chat
+            </Button>
           </div>
+          {chatOn && chatMin && <ChatMapButton title={chat.options.find((o) => o.convKey === chat.convKey)?.title ?? null} />}
           {trafficOn && trafficMin && <TrafficButton />}
           {trackedCount > 0 && trackingMin && <TrackingButton />}
           {offline && <div className="rounded-md border bg-card px-3 py-1.5 text-xs text-muted-foreground">Map tiles unavailable offline. Node positions are still shown.</div>}
