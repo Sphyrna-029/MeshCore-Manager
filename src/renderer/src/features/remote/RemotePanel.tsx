@@ -253,7 +253,10 @@ function ConsoleTab({ contact }: { contact: Contact }) {
       [deviceKey, convKey],
     ) ?? []
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [lines.length])
+  // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React would call it as a clean-up function.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' })
+  }, [lines.length])
 
   async function run(c: string) {
     const t = c.trim()
