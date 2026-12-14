@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, renameSync, rmdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import { closeSocketsFor, registerTcpBridge } from './tcp'
@@ -48,7 +49,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    title: 'MeshCore Desktop',
+    title: 'MeshCore Manager',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#202326' : '#fafafa',
     autoHideMenuBar: true,
     webPreferences: {
@@ -92,6 +93,26 @@ function createWindow() {
   if (isDev) void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']!)
   else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
 }
+
+/**
+ * The app was called MeshCore Desktop, and Electron names the data folder after the app. Move the old folder so
+ * history and settings carry over. Runs before anything writes to the folder (the single-instance lock is the
+ * first). Electron has already created the new folder by then, empty, so empty counts as unused.
+ */
+function moveOldData(): void {
+  const current = app.getPath('userData')
+  const old = join(app.getPath('appData'), 'MeshCore Desktop')
+  const unused = !existsSync(current) || readdirSync(current).length === 0
+  if (current === old || !unused || !existsSync(old)) return
+  try {
+    if (existsSync(current)) rmdirSync(current)
+    renameSync(old, current)
+  } catch (e) {
+    console.warn('Could not move the old data folder, using it where it is', e)
+    app.setPath('userData', old)
+  }
+}
+moveOldData()
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()

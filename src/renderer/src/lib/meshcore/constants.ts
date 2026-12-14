@@ -2,7 +2,8 @@
 
 /** Protocol version this client understands (sent in CMD_DEVICE_QUERY). */
 export const APP_TARGET_VER = 3
-export const APP_NAME = 'MeshCore Desktop'
+/** The app's name, also sent to the radio when connecting. */
+export const APP_NAME = 'MeshCore Manager'
 
 export const MAX_TEXT_LEN = 160 // bytes, BaseChatMesh MAX_TEXT_LEN
 export const MAX_PATH_SIZE = 64

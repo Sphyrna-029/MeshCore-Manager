@@ -101,7 +101,7 @@ function pwa(enabled: boolean, base: string) {
     includeManifestIcons: false,
     manifest: {
       id: base,
-      name: 'MeshCore Desktop',
+      name: 'MeshCore Manager',
       short_name: 'MeshCore',
       description: 'Client for MeshCore companion radios over USB, Bluetooth or Wi-Fi.',
       start_url: base,

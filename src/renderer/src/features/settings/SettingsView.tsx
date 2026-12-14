@@ -20,7 +20,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { AdvertLocPolicy, AutoAdd, TelemMode } from '@/lib/meshcore/constants'
+import { APP_NAME, AdvertLocPolicy, AutoAdd, TelemMode } from '@/lib/meshcore/constants'
 import { fromHex, toHex } from '@/lib/meshcore/bytes'
 import { regionScopeKey } from '@/lib/meshcore/crypto'
 import type { FloodScope, FreqRange } from '@/lib/meshcore/types'
@@ -947,7 +947,7 @@ function AppTab() {
       </Section>
 
       <p className="text-xs text-muted-foreground">
-        MeshCore Desktop {info?.version}
+        {APP_NAME} {info?.version}
         {info && (info.electron === 'none' ? ', web app' : `, Electron ${info.electron}`)}
       </p>
     </>

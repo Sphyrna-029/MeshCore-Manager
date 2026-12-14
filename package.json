@@ -1,8 +1,8 @@
 {
-  "name": "meshcore-desktop",
-  "productName": "MeshCore Desktop",
+  "name": "meshcore-manager",
+  "productName": "MeshCore Manager",
   "version": "0.1.0",
-  "description": "Desktop client for MeshCore companion radios",
+  "description": "Client for MeshCore companion radios",
   "main": "./out/main/index.js",
   "license": "MIT",
   "scripts": {
@@ -63,8 +63,8 @@
     "ws": "^8.23.2"
   },
   "build": {
-    "appId": "dev.meshcore.desktop",
-    "productName": "MeshCore Desktop",
+    "appId": "dev.meshcore.manager",
+    "productName": "MeshCore Manager",
     "directories": {
       "output": "release"
     },

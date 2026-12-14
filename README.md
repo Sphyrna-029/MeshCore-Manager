@@ -1,6 +1,6 @@
-# MeshCore Desktop
+# MeshCore Manager
 
-A desktop client for [MeshCore](https://github.com/meshcore-dev/MeshCore) companion radios. It covers what the official
+A client for [MeshCore](https://github.com/meshcore-dev/MeshCore) companion radios. It covers what the official
 MeshCore app does and adds an emoji picker and inline images and GIFs. It also runs as an installable web app.
 
 **Use it in your browser:** <https://sphyrna-029.github.io/MeshCore-Manager/>, in Chrome, Edge or another

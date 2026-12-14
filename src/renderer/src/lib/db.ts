@@ -123,6 +123,7 @@ class MeshDb extends Dexie {
   trackPoints!: EntityTable<TrackPoint, 'id'>
 
   constructor() {
+    // Named after the app's first name, MeshCore Desktop. Renaming the database would lose everyone's saved history.
     super('meshcore-desktop')
     this.version(1).stores({
       messages: '++id, &dedupe, [deviceKey+convKey+receivedAt], [deviceKey+ackTag], [deviceKey+direction+receivedAt]',

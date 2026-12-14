@@ -14,6 +14,7 @@ import { useMesh } from '@/store/mesh'
 import { useUi, type View } from '@/store/ui'
 import { useUnreadTotal } from '@/hooks/useConversations'
 import { batteryPercent } from '@/lib/format'
+import { APP_NAME } from '@/lib/meshcore/constants'
 import { cancelReconnect, disconnect, errorText, requireClient } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import { setTrackingMin, useTracking } from '@/store/tracking'
@@ -58,7 +59,7 @@ export function RadioStatus({ withBattery = false }: { withBattery?: boolean }) 
   const charge = withBattery && online && battery && battery.milliVolts > 0 ? `, ${batteryPercent(battery.milliVolts)}%` : ''
   return (
     <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-semibold">{self?.name ?? 'MeshCore Desktop'}</p>
+      <p className="truncate text-sm font-semibold">{self?.name ?? APP_NAME}</p>
       <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
         {busy ? <Loader2 className="size-3 animate-spin" /> : online ? <Plug className="size-3 text-success" /> : <Unplug className="size-3" />}
         <span className="truncate">

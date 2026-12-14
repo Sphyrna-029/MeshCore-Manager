@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mock MeshCore companion radio over TCP, for developing and testing the desktop client without hardware.
+// Mock MeshCore companion radio over TCP, for developing and testing the client without hardware.
 // Speaks the companion protocol: frames in are '<' + u16le length + payload, frames out are '>' + u16le length + payload.
 //
 //   node scripts/mock-radio.mjs [port]      (default 5000)

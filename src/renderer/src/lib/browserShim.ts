@@ -3,6 +3,8 @@
  * WebSocket to the local server's bridge (`npm run dev:web` or `npm run preview:web`, see electron.vite.config.mts);
  * a hosted copy has none. USB and Bluetooth use the browser's own Web Serial / Web Bluetooth where it has them.
  */
+import { APP_NAME } from './meshcore/constants'
+
 type Api = Window['meshcore']
 type Unsub = () => void
 
@@ -96,7 +98,7 @@ export function installBrowserShim() {
     app: {
       info: async () => ({ version: __APP_VERSION__, platform: navigator.platform, electron: 'none', chrome: navigator.userAgent }),
       setBadge: (count) => {
-        document.title = count > 0 ? `(${count}) MeshCore Desktop` : 'MeshCore Desktop'
+        document.title = count > 0 ? `(${count}) ${APP_NAME}` : APP_NAME
         // The installed app's icon badge, where the platform has one.
         if (count > 0) void navigator.setAppBadge?.(count).catch(() => {})
         else void navigator.clearAppBadge?.().catch(() => {})
