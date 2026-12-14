@@ -14,6 +14,8 @@ import { useMesh } from '@/store/mesh'
 import { useUi, type View } from '@/store/ui'
 import { useUnreadTotal } from '@/hooks/useConversations'
 import { batteryPercent } from '@/lib/format'
+import { findBlockedKey } from '@/lib/blocks'
+import { useBlocks } from '@/store/blocks'
 import { APP_NAME } from '@/lib/meshcore/constants'
 import { cancelReconnect, disconnect, errorText, requireClient } from '@/lib/session'
 import { cn } from '@/lib/utils'
@@ -35,14 +37,15 @@ const STATUS_TEXT = {
   reconnecting: 'Reconnecting…',
 } as const
 
-/** The number badge for a section: unread chats, or nodes discovered but not added. */
+/** The number badge for a section: unread chats, or newly discovered nodes not yet looked at. */
 export function useNavCounts(): Partial<Record<View, number>> {
   const unread = useUnreadTotal()
-  const discovered = useMesh((s) => Object.keys(s.discovered).length)
+  const blocks = useBlocks((s) => s.list)
+  const discovered = useMesh((s) => Object.keys(s.discovered).filter((k) => !s.discoveredSeen[k] && !findBlockedKey(blocks, k)).length)
   return { chats: unread, contacts: discovered }
 }
 
-export const countLabel = (view: View, n: number) => (view === 'chats' ? `${n} unread` : `${n} discovered`)
+export const countLabel = (view: View, n: number) => (view === 'chats' ? `${n} unread` : `${n} newly discovered`)
 
 function useConnection() {
   const status = useMesh((s) => s.status)

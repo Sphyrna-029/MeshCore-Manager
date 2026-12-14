@@ -48,6 +48,8 @@ interface MeshState {
   channels: ChannelInfo[]
   /** Adverts from nodes not in the contact list (manual-add mode). */
   discovered: Record<string, { contact: Contact; at: number }>
+  /** Discovered nodes already shown on the Contacts Discovered tab. The Contacts badge counts the others. */
+  discoveredSeen: Record<string, true>
   logins: Record<string, LoginResult & { at: number }>
   rxLog: RxLogItem[]
   noise: NoiseSample[]
@@ -69,6 +71,7 @@ export const useMesh = create<MeshState>()((set) => ({
   lastHeard: {},
   channels: [],
   discovered: {},
+  discoveredSeen: {},
   logins: {},
   rxLog: [],
   noise: [],

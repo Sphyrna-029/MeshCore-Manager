@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Ban, Eraser, MapPin, NotebookPen, Plus, RefreshCw, Search, Star, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
@@ -62,6 +62,16 @@ export function ContactsView() {
   const clashes = useClashes()
   const blocks = useBlocks((s) => s.list)
   const show = (tab === 'clashes' && clashes.list.length === 0) || (tab === 'blocked' && blocks.length === 0) ? 'all' : tab
+  const discoveredCount = useMemo(() => Object.keys(discovered).filter((k) => !findBlockedKey(blocks, k)).length, [discovered, blocks])
+
+  // Looking at the Discovered tab counts as seeing every node on it, including any heard while it is open. That
+  // clears the Contacts badge until something new is heard.
+  useEffect(() => {
+    if (show !== 'discovered') return
+    const { discovered, discoveredSeen, set } = useMesh.getState()
+    const unseen = Object.keys(discovered).filter((k) => !discoveredSeen[k])
+    if (unseen.length > 0) set({ discoveredSeen: { ...discoveredSeen, ...Object.fromEntries(unseen.map((k) => [k, true as const])) } })
+  }, [show, discovered])
 
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -163,7 +173,7 @@ export function ContactsView() {
               if (t.id === 'blocked' && blocks.length === 0) return null
               const n =
                 t.id === 'discovered'
-                  ? Object.keys(discovered).length
+                  ? discoveredCount
                   : t.id === 'clashes'
                     ? clashes.list.length
                     : t.id === 'blocked'
