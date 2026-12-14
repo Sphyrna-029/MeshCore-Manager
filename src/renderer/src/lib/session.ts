@@ -16,6 +16,7 @@ import { useMesh, type RxLogItem } from '@/store/mesh'
 import { useSettings, type LastConnection } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { displayName, senderName as shownSender } from '@/store/notes'
+import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -411,6 +412,8 @@ async function onContactMessage(msg: ContactMessage) {
   if (!deviceKey) return
   const contact = findContactByPrefix(msg.pubKeyPrefix)
   const key = contact ? toHex(contact.publicKey) : toHex(msg.pubKeyPrefix)
+  // Blocked: not saved, no notification. The radio has already received it, and acknowledged it if it was a direct message.
+  if (isBlockedKey(key)) return
   const isCli = msg.txtType === TxtType.CliData
   const convKey = isCli ? cliConv(key) : contactConv(key)
 
@@ -424,6 +427,7 @@ async function onContactMessage(msg: ContactMessage) {
       direction = 'out'
       senderName = self.name
     } else {
+      if (isBlockedKey(senderKey)) return
       senderName = findContactByPrefix(msg.authorPrefix)?.name ?? senderKey
     }
   }
@@ -469,6 +473,8 @@ async function onChannelMessage(msg: ChannelMessage) {
   if (!ch) return
   const convKey = channelConv(ch.secret)
   const { sender, text } = splitSender(msg.text)
+  // Channel messages carry only the sender's name, so that is what a block matches.
+  if (sender && isBlockedSender(sender)) return
   const selfName = state().selfInfo?.name ?? ''
   const mentionsMe = !!selfName && text.includes(`@[${selfName}]`)
   const match = `${convKey}|${msg.senderTimestamp}|${text}|${sender}`
@@ -531,6 +537,7 @@ async function onPush(frame: Frame) {
     }
     case Push.NewAdvert: {
       const key = toHex(frame.contact.publicKey)
+      if (isBlockedKey(key)) break
       setState({
         discovered: { ...state().discovered, [key]: { contact: frame.contact, at: Date.now() } },
         lastHeard: { ...state().lastHeard, [key]: Date.now() },

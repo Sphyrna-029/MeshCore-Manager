@@ -18,6 +18,7 @@ import { resend, errorText } from '@/lib/session'
 import { messageHasRoute, messageRoute, showRoute } from '@/store/route'
 import { useSettings } from '@/store/settings'
 import { useSenderName } from '@/store/notes'
+import { blockAuthor, blockSender } from '@/store/blocks'
 import { useUi } from '@/store/ui'
 import { cn } from '@/lib/utils'
 import { MediaEmbed } from '../media/MediaEmbed'
@@ -111,6 +112,12 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
   const reply = () => {
     if (m.senderName) useUi.getState().set({ replyTo: { convKey: m.convKey, id: m.id, sender: m.senderName, text: m.text } })
   }
+  // Room posts name their author by key prefix; channel messages only by name.
+  const block = () => {
+    if (!m.senderName) return
+    if (m.senderKey) blockAuthor(m.senderKey, m.senderName)
+    else blockSender(m.senderName)
+  }
   const routable = messageHasRoute(m)
   const showOnMap = () => {
     const view = messageRoute(m)
@@ -177,6 +184,11 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
               <ContextMenuItem variant="destructive" onClick={() => void db.messages.delete(m.id!)}>
                 Delete
               </ContextMenuItem>
+              {canReply && (
+                <ContextMenuItem variant="destructive" onClick={block}>
+                  Block {sender}
+                </ContextMenuItem>
+              )}
             </ContextMenuContent>
           </ContextMenu>
           {canReply && (

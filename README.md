@@ -24,6 +24,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   and route length. Favorites are always kept, and by default so is anyone you've messaged or given a nickname or notes.
 - **Nicknames and notes**: your own name and notes for any contact, kept on this computer only and shown everywhere
   the app names it (chats, channel senders, the map, routes). Search finds notes too.
+- **Blocking**: ignore a node's messages on this computer, from its contact details, a chat's menu, or a message in a
+  channel or room. Blocked messages are never saved and never notify you; the radio still receives them. Channel
+  messages carry only a name, so in channels a block matches the sender's name.
 - **Prefix clashes**: paths name repeaters by their first key byte, so the app flags repeaters that share one (in
   contacts, on the map and in the trace tool), lists them under Contacts, Prefix clashes, and shows how many clashes
   each path hash size would leave.

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Bell, BellOff, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,8 @@ import { errorText, markRead, refreshChannels, requireClient } from '@/lib/sessi
 import { logoutFrom, roleName } from '@/lib/remote'
 import { useMesh } from '@/store/mesh'
 import { useUi } from '@/store/ui'
+import { blockId, type BlockedNode } from '@/lib/blocks'
+import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
 import { LoginForm } from '../remote/LoginForm'
@@ -71,11 +73,23 @@ export function ChatPane({ convKey }: { convKey: string }) {
       [deviceKey, convKey, limit],
     ) ?? []
 
+  // Channel and room posts from blocked senders stay hidden, including ones saved before the block.
+  const blockFilter = useBlockFilter()
+  const group = info?.kind === 'channel' ? 'channel' : info?.contact?.type === AdvType.Room ? 'room' : null
+  const visible = useMemo(() => {
+    if (!blockFilter || !group) return messages
+    const hide = (m: (typeof messages)[number]) =>
+      m.direction === 'in' && (group === 'channel' ? blockFilter.sender(m.senderName) : blockFilter.key(m.senderKey))
+    return messages.filter((m) => !hide(m))
+  }, [messages, blockFilter, group])
+  /** A direct chat or room you blocked. Its history stays; new messages are ignored. */
+  const blocked = useBlockedKey(info?.kind === 'contact' ? info.keyHex : undefined)
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return messages
-    return messages.filter((m) => m.text.toLowerCase().includes(q) || m.senderName?.toLowerCase().includes(q))
-  }, [messages, search])
+    if (!q) return visible
+    return visible.filter((m) => m.text.toLowerCase().includes(q) || m.senderName?.toLowerCase().includes(q))
+  }, [visible, search])
 
   // Mark read while open and focused.
   useEffect(() => {
@@ -112,9 +126,9 @@ export function ChatPane({ convKey }: { convKey: string }) {
 
   const mentionNames = useMemo(() => {
     const names = new Set<string>()
-    for (const m of messages) if (m.direction === 'in' && m.senderName) names.add(m.senderName)
+    for (const m of visible) if (m.direction === 'in' && m.senderName) names.add(m.senderName)
     return [...names]
-  }, [messages])
+  }, [visible])
 
   if (!info) return null
   const contact = info.contact
@@ -221,6 +235,17 @@ export function ChatPane({ convKey }: { convKey: string }) {
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => setConfirm('clear')}>Clear history on this computer</DropdownMenuItem>
+            {info.kind === 'contact' &&
+              (blocked ? (
+                <DropdownMenuItem onClick={() => unblock(blockId(blocked))}>Unblock</DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => (contact ? blockContact(contact) : blockNode({ key: info.keyHex, name: info.title }))}
+                >
+                  Block
+                </DropdownMenuItem>
+              ))}
             {info.channel && (
               <DropdownMenuItem variant="destructive" disabled={!online} onClick={() => setConfirm('remove')}>
                 Remove channel from radio
@@ -230,7 +255,9 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </DropdownMenu>
       </header>
 
-      {isRoom && contact && !login && online && (
+      {blocked && <BlockedBar entry={blocked} />}
+
+      {isRoom && contact && !login && online && !blocked && (
         <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-4 py-2">
           <span className="text-sm text-muted-foreground">Log in to receive posts from this room.</span>
           <LoginForm contact={contact} compact />
@@ -314,6 +341,18 @@ export function ChatPane({ convKey }: { convKey: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  )
+}
+
+function BlockedBar({ entry }: { entry: BlockedNode }) {
+  return (
+    <div className="flex items-center gap-3 border-b bg-muted px-4 py-2">
+      <Ban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1 text-sm text-muted-foreground">Blocked. New messages from it are ignored.</span>
+      <Button size="sm" variant="outline" className="h-7 shrink-0" onClick={() => unblock(blockId(entry))}>
+        Unblock
+      </Button>
     </div>
   )
 }

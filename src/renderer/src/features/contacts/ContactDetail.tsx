@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, CheckCircle2, ChevronLeft, Copy, Footprints, Loader2, MapPin, MessageSquare, RouteIcon, Star, TriangleAlert, X, XCircle } from 'lucide-react'
+import { Activity, Ban, CheckCircle2, ChevronLeft, Copy, Footprints, Loader2, MapPin, MessageSquare, RouteIcon, Star, TriangleAlert, X, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { QrCode } from '@/components/QrCode'
@@ -38,6 +38,8 @@ import { useClashes } from '@/store/clashes'
 import type { Clash } from '@/lib/prefixes'
 import { RemotePanel } from '../remote/RemotePanel'
 import { startTracking, stopTracking, useIsTracked, useTracking } from '@/store/tracking'
+import { blockId } from '@/lib/blocks'
+import { blockContact, unblock, useBlockedKey } from '@/store/blocks'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
 function roundTrip(contact: Contact) {
@@ -75,6 +77,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
   const use24h = useSettings((s) => s.use24h)
   const name = useDisplayName(keyHex, contact?.name ?? '')
   const clashes = useClashes()
+  const blocked = useBlockedKey(keyHex)
   if (!contact) return null
   const clash = clashes.byKey.get(keyHex)
 
@@ -136,6 +139,15 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
         </Button>
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {blocked && (
+          <div className="flex items-center gap-3 rounded-md border bg-muted px-3 py-2">
+            <Ban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Blocked. Its messages are ignored on this computer.</p>
+            <Button size="sm" variant="outline" className="h-7 shrink-0" onClick={() => unblock(blockId(blocked))}>
+              Unblock
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {contact.type === AdvType.Repeater && (
             <Button size="sm" disabled={!online || !!busy} onClick={() => void ping()} title="Send a trace to the repeater and back">
@@ -308,6 +320,15 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
           <Button size="sm" variant="outline" onClick={() => setShareOpen(true)}>
             Share…
           </Button>
+          {blocked ? (
+            <Button size="sm" variant="outline" onClick={() => unblock(blockId(blocked))}>
+              Unblock
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" className="text-destructive" onClick={() => blockContact(contact)}>
+              <Ban className="size-4" /> Block
+            </Button>
+          )}
           <Button size="sm" variant="outline" className="text-destructive" disabled={!online} onClick={() => setConfirmRemove(true)}>
             Remove contact
           </Button>

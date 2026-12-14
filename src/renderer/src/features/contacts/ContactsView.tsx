@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Eraser, MapPin, NotebookPen, Plus, RefreshCw, Search, Star, TriangleAlert } from 'lucide-react'
+import { Ban, Eraser, MapPin, NotebookPen, Plus, RefreshCw, Search, Star, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { PageHeader } from '@/components/PageHeader'
@@ -22,8 +22,11 @@ import { cn } from '@/lib/utils'
 import { ContactDetail } from './ContactDetail'
 import { AddContactDialog } from './AddContactDialog'
 import { CleanupDialog } from './CleanupDialog'
+import { BlockedList } from './BlockedList'
+import { findBlockedKey } from '@/lib/blocks'
+import { useBlocks } from '@/store/blocks'
 
-type Tab = 'all' | 'chat' | 'repeater' | 'room' | 'sensor' | 'fav' | 'discovered' | 'clashes'
+type Tab = 'all' | 'chat' | 'repeater' | 'room' | 'sensor' | 'fav' | 'discovered' | 'clashes' | 'blocked'
 type Sort = 'heard' | 'fav' | 'name' | 'hops'
 
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -35,6 +38,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'fav', label: 'Favorites' },
   { id: 'discovered', label: 'Discovered' },
   { id: 'clashes', label: 'Prefix clashes' },
+  { id: 'blocked', label: 'Blocked' },
 ]
 
 const TYPE_FOR_TAB: Partial<Record<Tab, number>> = { chat: AdvType.Chat, repeater: AdvType.Repeater, room: AdvType.Room, sensor: AdvType.Sensor }
@@ -56,7 +60,8 @@ export function ContactsView() {
   const [refreshing, setRefreshing] = useState(false)
   const notes = useNotes((s) => s.notes)
   const clashes = useClashes()
-  const show = tab === 'clashes' && clashes.list.length === 0 ? 'all' : tab
+  const blocks = useBlocks((s) => s.list)
+  const show = (tab === 'clashes' && clashes.list.length === 0) || (tab === 'blocked' && blocks.length === 0) ? 'all' : tab
 
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -71,9 +76,12 @@ export function ContactsView() {
       const all = { ...Object.fromEntries(Object.entries(discovered).map(([k, d]) => [k, d.contact])), ...contacts }
       return clashes.list.flatMap((cl) => cl.nodes.map((n) => all[n.key]).filter((c): c is Contact => !!c && matches(c)))
     }
+    if (show === 'blocked') return []
     const src =
       show === 'discovered'
-        ? Object.values(discovered).map((d) => d.contact)
+        ? Object.values(discovered)
+            .map((d) => d.contact)
+            .filter((c) => !findBlockedKey(blocks, toHex(c.publicKey)))
         : Object.values(contacts).filter((c) =>
             show === 'all' ? true : show === 'fav' ? (c.flags & ContactFlag.Favourite) !== 0 : c.type === TYPE_FOR_TAB[show],
           )
@@ -95,7 +103,7 @@ export function ContactsView() {
         }
         return heard(toHex(b.publicKey), b.lastAdvert) - heard(toHex(a.publicKey), a.lastAdvert)
       })
-  }, [contacts, discovered, lastHeard, show, q, sort, notes, clashes])
+  }, [contacts, discovered, lastHeard, show, q, sort, notes, clashes, blocks])
 
   async function refresh() {
     setRefreshing(true)
@@ -152,7 +160,15 @@ export function ContactsView() {
           <div className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto pb-px text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
             {TABS.map((t) => {
               if (t.id === 'clashes' && clashes.list.length === 0) return null
-              const n = t.id === 'discovered' ? Object.keys(discovered).length : t.id === 'clashes' ? clashes.list.length : 0
+              if (t.id === 'blocked' && blocks.length === 0) return null
+              const n =
+                t.id === 'discovered'
+                  ? Object.keys(discovered).length
+                  : t.id === 'clashes'
+                    ? clashes.list.length
+                    : t.id === 'blocked'
+                      ? blocks.length
+                      : 0
               return (
                 <button
                   key={t.id}
@@ -176,7 +192,7 @@ export function ContactsView() {
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes or key" className="h-8 pl-8" />
           </div>
-          <Select value={sort} onValueChange={(v) => setSort(v as Sort)} disabled={show === 'clashes'}>
+          <Select value={sort} onValueChange={(v) => setSort(v as Sort)} disabled={show === 'clashes' || show === 'blocked'}>
             <SelectTrigger size="sm" className="w-40">
               <SelectValue />
             </SelectTrigger>
@@ -201,7 +217,9 @@ export function ContactsView() {
               your contacts are included.
             </p>
           )}
-          {list.length === 0 ? (
+          {show === 'blocked' ? (
+            <BlockedList q={q} />
+          ) : list.length === 0 ? (
             <p className="p-8 text-center text-sm text-muted-foreground">
               {show === 'discovered' ? 'Nothing new heard yet.' : q ? 'No matches.' : 'No contacts here.'}
             </p>
@@ -226,6 +244,7 @@ export function ContactsView() {
                   const note = notes[key]
                   const name = displayName(key, c.name, notes)
                   const clash = clashes.byKey.get(key)
+                  const blocked = blocks.length > 0 && !!findBlockedKey(blocks, key)
                   return (
                     <tr
                       key={key}
@@ -241,6 +260,7 @@ export function ContactsView() {
                           <NodeIcon type={c.type} className="shrink-0 text-muted-foreground" />
                           <span className="truncate font-medium">{name}</span>
                           {name !== c.name && c.name && <span className="truncate text-muted-foreground">{c.name}</span>}
+                          {blocked && <Ban className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Blocked" />}
                           {(c.flags & ContactFlag.Favourite) !== 0 && <Star className="size-3.5 shrink-0 fill-warning text-warning" aria-label="Favorite" />}
                           {hasLocation(c.lat, c.lon) && <MapPin className="size-3.5 shrink-0 text-muted-foreground" aria-label="Has location" />}
                           {note?.note && (
