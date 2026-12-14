@@ -3,6 +3,8 @@ import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Sidebar } from '@/components/Sidebar'
+import { MobileTabBar, MobileTopBar } from '@/components/MobileNav'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { useApplyTheme } from '@/hooks/useTheme'
 import { ChatsView } from '@/features/chats/ChatsView'
 import { ContactsView } from '@/features/contacts/ContactsView'
@@ -14,6 +16,7 @@ import { DevicePicker, PairingDialog } from '@/features/connect/DevicePicker'
 import { handleDeepLink } from '@/features/contacts/importLinks'
 import { autoConnect, loadCachedContacts } from '@/lib/session'
 import { loadNotes } from '@/store/notes'
+import { startTracker } from '@/lib/tracker'
 import { useMesh } from '@/store/mesh'
 import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
@@ -22,9 +25,14 @@ import { db } from '@/lib/db'
 export default function App() {
   useApplyTheme()
   const view = useUi((s) => s.view)
+  const mobile = useIsMobile()
+  // On a phone an open chat takes the whole screen, with a back button in its header.
+  const chatOpen = useUi((s) => s.view === 'chats' && !!s.activeConv)
+  const bars = mobile && !chatOpen
 
   useEffect(() => {
     void loadNotes()
+    startTracker()
     // Show the last radio's saved history straight away, then try to reconnect.
     void (async () => {
       const last = await db.conversations.orderBy('[deviceKey+lastMessageAt]').last()
@@ -42,20 +50,21 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={400}>
-      <div className="flex h-full">
-        <Sidebar />
-        <main className="min-w-0 flex-1">
+      <div className="flex h-full flex-col md:flex-row">
+        {mobile ? bars && <MobileTopBar /> : <Sidebar />}
+        <main className="min-h-0 min-w-0 flex-1">
           {view === 'chats' && <ChatsView />}
           {view === 'contacts' && <ContactsView />}
           {view === 'map' && <MapView />}
           {view === 'tools' && <ToolsView />}
           {view === 'settings' && <SettingsView />}
         </main>
+        {bars && <MobileTabBar />}
       </div>
       <ConnectDialog />
       <DevicePicker />
       <PairingDialog />
-      <Toaster position="bottom-right" />
+      <Toaster position={mobile ? 'top-center' : 'bottom-right'} />
     </TooltipProvider>
   )
 }

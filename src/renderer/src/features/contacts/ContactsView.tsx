@@ -135,20 +135,21 @@ export function ContactsView() {
           subtitle={`${count}${maxContacts ? ` of ${maxContacts}` : ''} stored on the radio${maxContacts && count / maxContacts >= 0.9 ? ', nearly full' : ''}`}
           actions={
             <>
-              <Button size="sm" variant="outline" onClick={() => setCleanupOpen(true)} disabled={count === 0}>
-                <Eraser className="size-4" /> Clean up…
+              {/* Labels hide on a phone; the buttons keep their names for screen readers. */}
+              <Button size="sm" variant="outline" onClick={() => setCleanupOpen(true)} disabled={count === 0} aria-label="Clean up contacts">
+                <Eraser className="size-4" /> <span className="hidden sm:inline">Clean up…</span>
               </Button>
-              <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={!online || refreshing}>
-                <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} /> Refresh
+              <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={!online || refreshing} aria-label="Refresh contacts">
+                <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} /> <span className="hidden sm:inline">Refresh</span>
               </Button>
-              <Button size="sm" onClick={() => setAddOpen(true)} disabled={!online}>
-                <Plus className="size-4" /> Add contact
+              <Button size="sm" onClick={() => setAddOpen(true)} disabled={!online} aria-label="Add contact">
+                <Plus className="size-4" /> <span className="hidden sm:inline">Add contact</span>
               </Button>
             </>
           }
         />
-        <div className="flex items-center gap-3 border-b px-6 pt-3">
-          <div className="flex gap-5 text-sm" role="tablist">
+        <div className="flex items-center gap-3 border-b px-4 pt-3 md:px-6">
+          <div className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto pb-px text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
             {TABS.map((t) => {
               if (t.id === 'clashes' && clashes.list.length === 0) return null
               const n = t.id === 'discovered' ? Object.keys(discovered).length : t.id === 'clashes' ? clashes.list.length : 0
@@ -159,7 +160,7 @@ export function ContactsView() {
                   aria-selected={show === t.id}
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    '-mb-px border-b-2 pb-2 transition-colors duration-150',
+                    '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150',
                     show === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -170,7 +171,7 @@ export function ContactsView() {
             })}
           </div>
         </div>
-        <div className="flex items-center gap-2 px-6 py-3">
+        <div className="flex items-center gap-2 px-4 py-3 md:px-6">
           <div className="relative max-w-xs flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes or key" className="h-8 pl-8" />
@@ -189,12 +190,12 @@ export function ContactsView() {
         </div>
         <div className="flex-1 overflow-y-auto">
           {show === 'discovered' && list.length > 0 && (
-            <p className="px-6 pb-2 text-xs text-muted-foreground">
+            <p className="px-4 pb-2 text-xs text-muted-foreground md:px-6">
               Nodes heard advertising that are not in your contacts (the radio is in manual-add mode).
             </p>
           )}
           {show === 'clashes' && (
-            <p className="max-w-3xl px-6 pb-2 text-xs text-muted-foreground">
+            <p className="max-w-3xl px-4 pb-2 text-xs text-muted-foreground md:px-6">
               Paths name each repeater by the first {clashes.size === 1 ? 'byte of its key, so repeaters that share it' : `${clashes.size} bytes of its key, so repeaters that share them`}{' '}
               can't be told apart in routes and traces. The map shows the likeliest one. Repeaters heard advertising but not in
               your contacts are included.
@@ -208,12 +209,13 @@ export function ContactsView() {
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-background text-xs text-muted-foreground">
                 <tr className="border-b">
-                  <th className="py-2 pl-6 text-left font-medium">Name</th>
+                  <th className="py-2 pl-4 text-left font-medium md:pl-6">Name</th>
                   {show === 'clashes' && <th className="px-3 py-2 text-left font-medium">Prefix</th>}
-                  <th className="px-3 py-2 text-left font-medium">Type</th>
-                  <th className="px-3 py-2 text-left font-medium">Route</th>
-                  <th className="px-3 py-2 text-left font-medium">Last heard</th>
-                  <th className="py-2 pr-6 text-right font-medium" />
+                  <th className="hidden px-3 py-2 text-left font-medium md:table-cell">Type</th>
+                  <th className="hidden px-3 py-2 text-left font-medium md:table-cell">Route</th>
+                  {/* w-px: these columns take only the room they need, leaving the rest for names. */}
+                  <th className="w-px px-3 py-2 text-left font-medium whitespace-nowrap md:w-auto">Last heard</th>
+                  <th className="w-px py-2 pr-4 text-right font-medium md:w-auto md:pr-6" />
                 </tr>
               </thead>
               <tbody>
@@ -234,7 +236,7 @@ export function ContactsView() {
                         detailKey === key && 'bg-accent',
                       )}
                     >
-                      <td className="py-2 pl-6">
+                      <td className="max-w-0 py-2 pl-4 md:max-w-none md:pl-6">
                         <div className="flex min-w-0 items-center gap-2.5">
                           <NodeIcon type={c.type} className="shrink-0 text-muted-foreground" />
                           <span className="truncate font-medium">{name}</span>
@@ -259,10 +261,10 @@ export function ContactsView() {
                           {!known && <span className="ml-2 font-sans text-muted-foreground">not a contact</span>}
                         </td>
                       )}
-                      <td className="px-3 py-2 text-muted-foreground">{AdvTypeName[c.type]}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{hopLabel(c.outPathLen)}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{relativeTime(heard)}</td>
-                      <td className="py-2 pr-6 text-right">
+                      <td className="hidden px-3 py-2 text-muted-foreground md:table-cell">{AdvTypeName[c.type]}</td>
+                      <td className="hidden px-3 py-2 text-muted-foreground md:table-cell">{hopLabel(c.outPathLen)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">{relativeTime(heard)}</td>
+                      <td className="py-2 pr-4 text-right md:pr-6">
                         {!known && (
                           <Button size="sm" variant="outline" className="h-7" disabled={!online} onClick={() => void addDiscovered(key)}>
                             Add

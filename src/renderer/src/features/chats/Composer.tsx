@@ -167,7 +167,7 @@ export function Composer({ convKey, disabled, placeholder, mentionNames, allowMe
   }
 
   return (
-    <div className="relative border-t bg-background p-3">
+    <div className="relative border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {mentionOptions.length > 0 && (
         <div className="absolute bottom-full left-3 mb-1 w-60 overflow-hidden rounded-md border bg-popover shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
           {mentionOptions.map((n, i) => (
@@ -213,7 +213,13 @@ export function Composer({ convKey, disabled, placeholder, mentionNames, allowMe
             </TooltipTrigger>
             <TooltipContent>Emoji</TooltipContent>
           </Tooltip>
-          <PopoverContent side="top" align="start" className="w-auto p-0">
+          <PopoverContent
+            side="top"
+            align="start"
+            className="w-auto p-0"
+            // On a touch screen, focusing the search would raise the keyboard over the emoji.
+            onOpenAutoFocus={(e) => window.matchMedia('(pointer: coarse)').matches && e.preventDefault()}
+          >
             <EmojiPicker onPick={(e) => insertAtCursor(e)} />
           </PopoverContent>
         </Popover>

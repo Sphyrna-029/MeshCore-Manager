@@ -4,11 +4,13 @@ import { EmptyState } from '@/components/EmptyState'
 import { useUi } from '@/store/ui'
 import { useMesh } from '@/store/mesh'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/useIsMobile'
 
 export function ChatsView() {
   const active = useUi((s) => s.activeConv)
   const deviceKey = useMesh((s) => s.deviceKey)
   const set = useUi((s) => s.set)
+  const mobile = useIsMobile()
 
   if (!deviceKey) {
     return (
@@ -21,6 +23,9 @@ export function ChatsView() {
       </EmptyState>
     )
   }
+
+  // A phone shows the list or the open chat, never both.
+  if (mobile) return active ? <ChatPane key={active} convKey={active} /> : <ConversationList />
 
   return (
     <div className="flex h-full min-w-0">

@@ -129,7 +129,7 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
       id={m.id !== undefined ? `msg-${m.id}` : undefined}
       className={cn('group flex px-4 transition-colors duration-200', out ? 'justify-end' : 'justify-start', showName ? 'mt-3' : 'mt-0.5')}
     >
-      <div className={cn('flex max-w-[min(72%,560px)] flex-col', out ? 'items-end' : 'items-start')}>
+      <div className={cn('flex max-w-[min(85%,560px)] flex-col md:max-w-[min(72%,560px)]', out ? 'items-end' : 'items-start')}>
         {showName && isGroup && !out && (
           <span
             className="mb-0.5 px-1 text-xs font-medium text-muted-foreground"

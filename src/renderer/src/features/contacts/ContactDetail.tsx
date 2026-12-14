@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, CheckCircle2, Copy, Loader2, MapPin, MessageSquare, RouteIcon, Star, TriangleAlert, X, XCircle } from 'lucide-react'
+import { Activity, CheckCircle2, ChevronLeft, Copy, Footprints, Loader2, MapPin, MessageSquare, RouteIcon, Star, TriangleAlert, X, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { QrCode } from '@/components/QrCode'
@@ -37,6 +37,7 @@ import { NICKNAME_MAX, NOTE_MAX, displayName, saveNote, useDisplayName, useNotes
 import { useClashes } from '@/store/clashes'
 import type { Clash } from '@/lib/prefixes'
 import { RemotePanel } from '../remote/RemotePanel'
+import { startTracking, stopTracking, useIsTracked, useTracking } from '@/store/tracking'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
 function roundTrip(contact: Contact) {
@@ -116,8 +117,12 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
     })
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l">
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+    // On a phone the details cover the list, with a back button.
+    <aside className="fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto md:w-[400px] md:shrink-0 md:border-l">
+      <div className="box-content flex h-14 shrink-0 items-center gap-3 border-b pt-[env(safe-area-inset-top)] pr-4 pl-1 md:px-4">
+        <Button size="icon" variant="ghost" className="-mr-2 size-10 md:hidden" onClick={onClose} aria-label="Back to contacts">
+          <ChevronLeft className="size-5" />
+        </Button>
         <Avatar name={name} seed={keyHex} type={contact.type} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{name}</h2>
@@ -126,11 +131,11 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
             {name !== contact.name && contact.name && `, advertises as ${contact.name}`}
           </p>
         </div>
-        <Button size="icon" variant="ghost" className="size-8" onClick={onClose} aria-label="Close">
+        <Button size="icon" variant="ghost" className="hidden size-8 md:inline-flex" onClick={onClose} aria-label="Close">
           <X className="size-4" />
         </Button>
       </div>
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+      <div className="flex-1 space-y-5 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="flex flex-wrap gap-2">
           {contact.type === AdvType.Repeater && (
             <Button size="sm" disabled={!online || !!busy} onClick={() => void ping()} title="Send a trace to the repeater and back">
@@ -287,6 +292,9 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
             </div>
           )}
         </section>
+
+        <Separator />
+        <TrackingSection contactKey={keyHex} name={name} />
 
         {isRemote && (
           <>
@@ -682,5 +690,34 @@ function SetPathDialog({ contact, onOpenChange }: { contact: Contact | null; onO
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Follow this node's position on the map in the background. */
+function TrackingSection({ contactKey, name }: { contactKey: string; name: string }) {
+  const tracked = useIsTracked(contactKey)
+  const problem = useTracking((s) => s.status[contactKey]?.problem)
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-medium">Tracking</h3>
+      <p className="text-xs text-muted-foreground">
+        {tracked
+          ? 'Its position is drawn as a trail on the map, in the background, until you stop.'
+          : 'Draw its position as a trail on the map. It carries on in the background while you use the rest of the app.'}
+      </p>
+      {tracked && problem && <p className="text-xs text-warning">{problem}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => (tracked ? void stopTracking([contactKey], name) : startTracking(contactKey))}>
+          <Footprints className="size-4" />
+          {tracked ? 'Stop tracking' : 'Track on map'}
+        </Button>
+        {tracked && (
+          <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ view: 'map', detailKey: contactKey })}>
+            <MapPin className="size-4" />
+            Show on map
+          </Button>
+        )}
+      </div>
+    </section>
   )
 }

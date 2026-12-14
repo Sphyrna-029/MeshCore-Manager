@@ -13,7 +13,7 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
   }
 
   return (
-    <div className="flex h-[360px] w-[340px] flex-col">
+    <div className="flex h-[360px] w-[min(340px,calc(100vw-1rem))] flex-col">
       <Picker.Root
         className="isolate flex h-full w-full flex-col"
         resolveEmojiData={resolveEmojiData}
@@ -22,7 +22,8 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
       >
         <div className="p-2 pb-1">
           <Picker.Search
-            autoFocus
+            // On a touch screen, focus would raise the keyboard over the emoji.
+            autoFocus={!window.matchMedia('(pointer: coarse)').matches}
             placeholder="Search emoji"
             className="h-8 w-full rounded-md border bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           />

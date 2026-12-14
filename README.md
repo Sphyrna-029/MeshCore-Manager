@@ -36,6 +36,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Live traffic**: packets pulse along the route they took as your radio hears them, with a running list beside the
   map that you can minimize to keep the map wide. Packets on a stored route are listed but not drawn, since they only
   carry the hops still ahead.
+- **Node tracking**: follow any contact's position as a trail on the map. It runs in the background, whatever else
+  you're doing in the app, until you stop it. Positions come from the node's adverts and from asking it for its GPS
+  position on a timer you choose (it must have GPS and share its location with you). Trails are kept on this computer.
 - **Range tools** (ported from [map.meshcore.io](https://github.com/meshcore-dev/map.meshcore.io)):
   - *Coverage estimate* for your radio, any node or a picked point, up to 6 sites at once: TX power, antenna type
     (omni, yagi, panel) with beam width and direction, gain, height, distance, clutter and ridge rounding. Nodes out of
@@ -91,7 +94,9 @@ Every push to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`
 - **Updates**: when a new version is deployed the app shows **Update ready**, and **Reload** switches to it. It checks
   hourly while open.
 - Messages are stored in the browser for that site, separately from the desktop app.
-- The layout is made for desktop-sized windows and is cramped on a phone.
+- **Phones** under 768 px wide get a phone layout: tabs along the bottom, chats and contact details full screen with
+  a back button, and the map's tools in a sheet over the map. Turned sideways, most phones are wider than that and get
+  the desktop layout.
 
 ## Notes
 

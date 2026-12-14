@@ -301,8 +301,8 @@ function MatchList({
                 />
               </th>
               <th className="py-2 text-left font-medium">Name</th>
-              <th className="w-28 px-3 py-2 text-left font-medium">Type</th>
-              <th className="w-24 px-3 py-2 text-left font-medium">Route</th>
+              <th className="hidden w-28 px-3 py-2 text-left font-medium sm:table-cell">Type</th>
+              <th className="hidden w-24 px-3 py-2 text-left font-medium sm:table-cell">Route</th>
               <th className="w-28 py-2 pr-3 text-left font-medium">Last heard</th>
             </tr>
           </thead>
@@ -320,8 +320,8 @@ function MatchList({
                       <span className="truncate">{name}</span>
                     </div>
                   </td>
-                  <td className="px-3 py-1.5 whitespace-nowrap text-muted-foreground">{AdvTypeName[c.type]}</td>
-                  <td className="px-3 py-1.5 whitespace-nowrap text-muted-foreground">{hopLabel(c.outPathLen)}</td>
+                  <td className="hidden px-3 py-1.5 whitespace-nowrap text-muted-foreground sm:table-cell">{AdvTypeName[c.type]}</td>
+                  <td className="hidden px-3 py-1.5 whitespace-nowrap text-muted-foreground sm:table-cell">{hopLabel(c.outPathLen)}</td>
                   <td className="py-1.5 pr-3 whitespace-nowrap text-muted-foreground">{heardAt ? relativeTime(heardAt) : 'Never'}</td>
                 </tr>
               )

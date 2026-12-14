@@ -108,7 +108,7 @@ export function ConversationList() {
   }, [convs, contacts, channels, filter, q, notes])
 
   return (
-    <div className="flex w-[300px] shrink-0 flex-col border-r">
+    <div className="flex h-full w-full shrink-0 flex-col md:w-[300px] md:border-r">
       <div className="flex h-14 items-center justify-between border-b px-4">
         <h1 className="text-base font-semibold">Chats</h1>
         <DropdownMenu>

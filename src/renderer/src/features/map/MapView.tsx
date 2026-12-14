@@ -3,16 +3,17 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { Feature, FeatureCollection } from 'geojson'
-import { Activity, Crosshair, Mountain, Radar, Search } from 'lucide-react'
+import { Activity, Crosshair, Footprints, List, Mountain, Radar, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useIsDark } from '@/hooks/useTheme'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { AdvType, AdvTypeName } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { contactConv, errorText, refreshSelf, requireClient } from '@/lib/session'
-import { formatCoord, hasLocation, relativeTime } from '@/lib/format'
+import { formatClock, formatCoord, formatDay, hasLocation, relativeTime } from '@/lib/format'
 import { EARTH_RADIUS } from '@/lib/coverage/model'
 import { getProfileLines } from '@/lib/coverage'
 import { activeSite, addProfileEnd, addSite, linkTo, setProfileStart, setView3d, useCoverage, type MapEnd } from '@/store/coverage'
@@ -31,6 +32,10 @@ import { displayName, useNotes } from '@/store/notes'
 import { clashesFor } from '@/store/clashes'
 import { otherNames } from '@/lib/prefixes'
 import { TrafficButton, TrafficPanel } from './TrafficPanel'
+import { TrackingButton, TrackingPanel } from './TrackingPanel'
+import { isTracked, startTracking, stopTracking, useTracking, useTracks } from '@/store/tracking'
+import { useSettings } from '@/store/settings'
+import type { TrackPoint } from '@/lib/db'
 import { TRAIL_MS, createTraffic, type TrafficLayer } from './traffic'
 
 // MapLibre only derives its worker URL when served over http(s); the packaged app loads from file://.
@@ -82,6 +87,26 @@ const SKY: Record<'light' | 'dark', SkySpecification> = {
 }
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
+
+/** Each tracked node's trail, a dot per place it was seen, and its newest position, which stands in for its marker. */
+function trackFeatures(tracks: Record<string, TrackPoint[]>, nameOf: (key: string) => string, typeOf: (key: string) => number): FeatureCollection {
+  const features: Feature[] = []
+  for (const [key, points] of Object.entries(tracks)) {
+    if (!points.length) continue
+    if (points.length > 1) {
+      features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: points.map((p) => [p.lon, p.lat]) }, properties: { key } })
+    }
+    points.forEach((p, i) => {
+      const head = i === points.length - 1
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        properties: { key, role: head ? 'head' : 'fix', at: p.at, until: p.until, source: p.source, ...(head ? { name: nameOf(key), type: typeOf(key) } : {}) },
+      })
+    })
+  }
+  return { type: 'FeatureCollection', features }
+}
 
 function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -288,6 +313,9 @@ export function MapView() {
   const [offline, setOffline] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; lng: number; lat: number } | null>(null)
   const [q, setQ] = useState('')
+  const mobile = useIsMobile()
+  /** Phones: the node list covers the map while open. */
+  const [listOpen, setListOpen] = useState(false)
   const dark = useIsDark()
   const contacts = useMesh((s) => s.contacts)
   const lastHeard = useMesh((s) => s.lastHeard)
@@ -309,6 +337,14 @@ export function MapView() {
   const trafficOn = useTraffic((s) => s.on)
   const trafficMin = useTraffic((s) => s.min)
   const trafficList = trafficOn && !trafficMin
+  const trackedNodes = useTracking((s) => s.nodes)
+  const trackedCount = Object.keys(trackedNodes).length
+  const trackingMin = useTracking((s) => s.min)
+  const trackingList = trackedCount > 0 && !trackingMin
+  /** A tool panel is open: a column on the right, or a sheet over the map on a phone. */
+  const docked = sites.length > 0 || !!profile.a || !!route || trafficList || trackingList
+  const tracks = useTracks()
+  const use24h = useSettings((s) => s.use24h)
   const notes = useNotes((s) => s.notes)
   const traffic = useRef<TrafficLayer | null>(null)
 
@@ -367,7 +403,17 @@ export function MapView() {
       if (f) showPopup(m, f.properties.key as string)
     })
     m.on('click', 'self-circle', () => showSelfPopup(m))
-    for (const layer of ['nodes-circle', 'self-circle']) {
+    m.on('click', 'tracks-head', (e) => {
+      const f = e.features?.[0]
+      if (f?.geometry.type === 'Point') showPopup(m, f.properties.key as string, f.geometry.coordinates as [number, number])
+    })
+    m.on('click', 'tracks-points', (e) => {
+      // The newest position sits on top and has its own popup.
+      if (m.queryRenderedFeatures(e.point, { layers: ['tracks-head'] }).length) return
+      const f = e.features?.[0]
+      if (f?.geometry.type === 'Point') showFixPopup(m, f.properties as unknown as TrackPoint, f.geometry.coordinates as [number, number])
+    })
+    for (const layer of ['nodes-circle', 'self-circle', 'tracks-head', 'tracks-points']) {
       m.on('mouseenter', layer, () => (m.getCanvas().style.cursor = 'pointer'))
       m.on('mouseleave', layer, () => (m.getCanvas().style.cursor = ''))
     }
@@ -399,7 +445,7 @@ export function MapView() {
     const estimating = sites.some((s) => s.result)
     ;(m.getSource('nodes') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
-      features: located.map((c) => {
+      features: located.filter((c) => !tracks[toHex(c.publicKey)]?.length).map((c) => {
         const key = toHex(c.publicKey)
         const isSite = sites.some((s) => s.key === key)
         const reach = !estimating || isSite ? -1 : (linkTo(c.lat, c.lon, c.type, key)?.bars ?? 0)
@@ -417,7 +463,15 @@ export function MapView() {
           ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: [self.lon, self.lat] }, properties: { name: self.name } }]
           : [],
     })
-  }, [located, self, ready, sites, notes])
+  }, [located, self, ready, sites, notes, tracks])
+
+  // Tracks of followed nodes.
+  useEffect(() => {
+    const m = map.current
+    if (!m || !ready) return
+    const nameOf = (key: string) => displayName(key, contacts[key]?.name ?? '', notes) || `Node ${key.slice(0, 8)}`
+    ;(m.getSource('tracks') as GeoJSONSource | undefined)?.setData(trackFeatures(tracks, nameOf, (key) => contacts[key]?.type ?? AdvType.Chat))
+  }, [tracks, contacts, notes, ready])
 
   // Coverage images, lines and planning marks.
   useEffect(() => {
@@ -527,15 +581,62 @@ export function MapView() {
     m.fitBounds(fit.bounds, { padding: 60, maxZoom: 13, duration: 800, pitch: m.getPitch() })
   }, [fit])
 
+  // Phones: the buttons cover the top of the map and the tools sheet its bottom. Pad the
+  // camera by both so flights and fits centre on the part still visible.
+  const sheet = useRef<HTMLElement>(null)
+  const controls = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const m = map.current
+    if (!m) return
+    let top = 0
+    let bottom = 0
+    let waiting = false
+    const apply = () => {
+      const p = m.getPadding()
+      if (p.top === top && p.bottom === bottom) return
+      if (m.isMoving()) {
+        // Let the flight land, then slide its target clear of the sheet.
+        if (!waiting) {
+          waiting = true
+          m.once('moveend', () => {
+            waiting = false
+            m.easeTo({ padding: { ...m.getPadding(), top, bottom }, duration: 300 })
+          })
+        }
+        return
+      }
+      // Otherwise keep what is on screen where it is: the new centre is the point already drawn there.
+      const { left = 0, right = 0 } = p
+      const el = m.getContainer()
+      const at = m.unproject([left + (el.clientWidth - left - right) / 2, top + (el.clientHeight - top - bottom) / 2])
+      m.jumpTo({ center: at, padding: { ...p, top, bottom } })
+    }
+    const over = controls.current
+    if (!mobile || !over) {
+      apply()
+      return
+    }
+    const ro = new ResizeObserver(() => {
+      top = over.offsetTop + over.offsetHeight
+      bottom = sheet.current?.offsetHeight ?? 0
+      apply()
+    })
+    ro.observe(over)
+    if (sheet.current) ro.observe(sheet.current)
+    return () => ro.disconnect()
+  }, [mobile, docked])
+
   // Focus a contact opened from elsewhere, unless the map was just opened to show a route.
   useEffect(() => {
     const m = map.current
     const c = focusKey ? contacts[focusKey] : undefined
-    if (!m || !ready || !c || !hasLocation(c.lat, c.lon)) return
+    const head = focusKey ? tracks[focusKey]?.at(-1) : undefined
+    const at: [number, number] | null = head ? [head.lon, head.lat] : c && hasLocation(c.lat, c.lon) ? [c.lon, c.lat] : null
+    if (!m || !ready || !c || !at) return
     const r = useRoute.getState()
     if (r.view && Date.now() - r.nonce < 2000) return
-    m.flyTo({ center: [c.lon, c.lat], zoom: Math.max(m.getZoom(), 11), duration: 800 })
-    showPopup(m, focusKey!)
+    m.flyTo({ center: at, zoom: Math.max(m.getZoom(), 11), duration: 800 })
+    showPopup(m, focusKey!, at)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey, ready])
 
@@ -615,6 +716,41 @@ export function MapView() {
         },
       })
     }
+    const typeColor: maplibregl.ExpressionSpecification = [
+      'match',
+      ['get', 'type'],
+      AdvType.Repeater,
+      colors.repeater,
+      AdvType.Room,
+      colors.room,
+      AdvType.Sensor,
+      colors.sensor,
+      colors.chat,
+    ]
+    m.addSource('tracks', { type: 'geojson', data: EMPTY })
+    m.addLayer({
+      id: 'tracks-casing',
+      type: 'line',
+      source: 'tracks',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': colors.bg, 'line-width': 6, 'line-opacity': 0.85 },
+    })
+    m.addLayer({
+      id: 'tracks-line',
+      type: 'line',
+      source: 'tracks',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': colors.fg, 'line-width': 2.5 },
+    })
+    m.addLayer({
+      id: 'tracks-points',
+      type: 'circle',
+      source: 'tracks',
+      filter: ['==', ['get', 'role'], 'fix'],
+      paint: { 'circle-radius': 3.5, 'circle-color': colors.fg, 'circle-stroke-width': 1.5, 'circle-stroke-color': colors.bg },
+    })
     const dim: maplibregl.ExpressionSpecification = ['case', ['==', ['get', 'reach'], 0], 0.3, 1]
     m.addLayer({
       id: 'nodes-circle',
@@ -622,7 +758,7 @@ export function MapView() {
       source: 'nodes',
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 4, 12, 7],
-        'circle-color': ['match', ['get', 'type'], AdvType.Repeater, colors.repeater, AdvType.Room, colors.room, AdvType.Sensor, colors.sensor, colors.chat],
+        'circle-color': typeColor,
         'circle-stroke-width': 1.5,
         'circle-stroke-color': colors.bg,
         'circle-opacity': dim,
@@ -652,6 +788,31 @@ export function MapView() {
       source: 'self',
       paint: { 'circle-radius': 8, 'circle-color': colors.bg, 'circle-stroke-width': 3, 'circle-stroke-color': colors.chat },
     })
+    // A tracked node's newest position: its type colour, ringed in the trail's colour.
+    m.addLayer({
+      id: 'tracks-head',
+      type: 'circle',
+      source: 'tracks',
+      filter: ['==', ['get', 'role'], 'head'],
+      paint: { 'circle-radius': 8, 'circle-color': typeColor, 'circle-stroke-width': 3, 'circle-stroke-color': colors.fg },
+    })
+    if (glyphs) {
+      m.addLayer({
+        id: 'tracks-label',
+        type: 'symbol',
+        source: 'tracks',
+        filter: ['==', ['get', 'role'], 'head'],
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 12,
+          'text-offset': [0, 1.2],
+          'text-anchor': 'top',
+          'text-allow-overlap': true,
+        },
+        paint: { 'text-color': colors.fg, 'text-halo-color': colors.bg, 'text-halo-width': 1.5 },
+      })
+    }
     m.addLayer({
       id: 'planning-line',
       type: 'line',
@@ -807,7 +968,7 @@ export function MapView() {
     return links
   }
 
-  function showPopup(m: maplibregl.Map, key: string) {
+  function showPopup(m: maplibregl.Map, key: string, at?: [number, number]) {
     const c = useMesh.getState().contacts[key]
     if (!c) return
     popup.current?.remove()
@@ -818,6 +979,7 @@ export function MapView() {
     if (hasStoredRoute(c)) links.push(['Route', () => showRoute(contactRoute(c))])
     const notes = useNotes.getState().notes
     const name = displayName(key, c.name, notes)
+    links.push(isTracked(key) ? ['Stop tracking', () => void stopTracking([key], name)] : ['Track', () => startTracking(key)])
     links.push(...planningLinks({ key, lat: c.lat, lon: c.lon, name }))
     const link = linkTo(c.lat, c.lon, c.type, key)
     const { contacts, discovered, deviceInfo } = useMesh.getState()
@@ -831,7 +993,37 @@ export function MapView() {
     ].filter((x): x is string => !!x)
     const meta = `${AdvTypeName[c.type]}, heard ${relativeTime(heard)}`
     const el = popupShell(name, name !== c.name && c.name ? `${meta}. Advertises as ${c.name}` : meta, links, extra)
-    popup.current = new maplibregl.Popup({ offset: 10, closeButton: false, maxWidth: '280px', focusAfterOpen: false }).setLngLat([c.lon, c.lat]).setDOMContent(el).addTo(m)
+    popup.current = new maplibregl.Popup({ offset: 10, closeButton: false, maxWidth: '280px', focusAfterOpen: false })
+      .setLngLat(at ?? [c.lon, c.lat])
+      .setDOMContent(el)
+      .addTo(m)
+  }
+
+  /** When a tracked node was at one of its earlier positions. */
+  function showFixPopup(m: maplibregl.Map, p: TrackPoint, at: [number, number]) {
+    const c = useMesh.getState().contacts[p.key]
+    const name = displayName(p.key, c?.name ?? '', useNotes.getState().notes) || `Node ${p.key.slice(0, 8)}`
+    const time = (ms: number) => formatClock(ms, use24h)
+    const day = formatDay(p.at)
+    const when = `${day === 'Today' ? '' : `${day}, `}${time(p.at)}${p.until - p.at >= 60_000 ? ` to ${time(p.until)}` : ''}`
+    const from = p.source === 'telemetry' ? 'its reply to a position request' : 'its advert'
+    popup.current?.remove()
+    const el = popupShell(name, `Here ${when}`, [], [`From ${from}. ${formatCoord(at[1], at[0])}`])
+    popup.current = new maplibregl.Popup({ offset: 6, closeButton: false, maxWidth: '280px', focusAfterOpen: false }).setLngLat(at).setDOMContent(el).addTo(m)
+  }
+
+  /** Frames a tracked node's whole trail. */
+  function showTrack(key: string) {
+    const m = map.current
+    const points = tracks[key]
+    if (!m || !points?.length) return
+    if (points.length === 1) {
+      m.flyTo({ center: [points[0].lon, points[0].lat], zoom: Math.max(m.getZoom(), 14), duration: 800 })
+      return
+    }
+    const bounds = new maplibregl.LngLatBounds()
+    for (const p of points) bounds.extend([p.lon, p.lat])
+    m.fitBounds(bounds, { padding: 80, maxZoom: 15, duration: 800, pitch: m.getPitch() })
   }
 
   function showSelfPopup(m: maplibregl.Map) {
@@ -867,22 +1059,32 @@ export function MapView() {
   const filtered = located.filter(
     (c) => !q || c.name.toLowerCase().includes(needle) || notes[toHex(c.publicKey)]?.nickname?.toLowerCase().includes(needle),
   )
-  const docked = sites.length > 0 || !!profile.a || !!route || trafficList
   const panels = [
     route && (
       <RoutePanel key="route" onFocus={(lat, lon) => map.current?.flyTo({ center: [lon, lat], zoom: Math.max(map.current.getZoom(), 12), duration: 600 })} />
     ),
     trafficList && <TrafficPanel key="traffic" />,
+    trackingList && <TrackingPanel key="tracking" onShow={showTrack} />,
     sites.length > 0 && <CoveragePanel key="coverage" />,
     profile.a && <ProfilePanel key="profile" />,
   ].filter(Boolean)
 
   return (
-    <div className="flex h-full">
-      <div className="flex w-[260px] shrink-0 flex-col border-r">
+    <div className="relative flex h-full">
+      <div
+        className={cn(
+          'flex w-[260px] shrink-0 flex-col border-r',
+          mobile && (listOpen ? 'absolute inset-0 z-30 w-full border-r-0 bg-background' : 'hidden'),
+        )}
+      >
         <div className="flex h-14 items-center border-b px-4">
           <h1 className="text-base font-semibold">Map</h1>
           <span className="ml-auto text-xs text-muted-foreground">{located.length} with location</span>
+          {mobile && (
+            <Button size="icon" variant="ghost" className="-mr-2 ml-2 size-10" onClick={() => setListOpen(false)} aria-label="Close node list">
+              <X className="size-4" />
+            </Button>
+          )}
         </div>
         <div className="relative p-3">
           <Search className="pointer-events-none absolute top-1/2 left-5.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -891,8 +1093,11 @@ export function MapView() {
         <div className="flex-1 overflow-y-auto">
           {self && hasLocation(self.lat, self.lon) && (
             <button
-              onClick={() => map.current?.flyTo({ center: [self.lon, self.lat], zoom: 12, duration: 800 })}
-              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60"
+              onClick={() => {
+                setListOpen(false)
+                map.current?.flyTo({ center: [self.lon, self.lat], zoom: 12, duration: 800 })
+              }}
+              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60 pointer-coarse:py-3"
             >
               <Crosshair className="size-4 text-primary" />
               <span className="truncate font-medium">{self.name} (you)</span>
@@ -903,11 +1108,15 @@ export function MapView() {
             return (
               <button
                 key={key}
-                onClick={() => useUi.getState().set({ detailKey: key })}
-                className={cn('flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60', focusKey === key && 'bg-accent')}
+                onClick={() => {
+                  setListOpen(false)
+                  useUi.getState().set({ detailKey: key })
+                }}
+                className={cn('flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60 pointer-coarse:py-3', focusKey === key && 'bg-accent')}
               >
                 <NodeIcon type={c.type} className="text-muted-foreground" />
                 <span className="truncate">{displayName(key, c.name, notes)}</span>
+                {key in trackedNodes && <Footprints className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Tracked" />}
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(lastHeard[key] ?? c.lastAdvert * 1000)}</span>
               </button>
             )
@@ -921,13 +1130,21 @@ export function MapView() {
           <Legend color="var(--success)" label="Repeater" />
           <Legend color="var(--mention)" label="Room server" />
           <Legend color="var(--warning)" label="Sensor" />
-          <p className="pt-1">Right-click the map to set your location, estimate coverage or draw a link profile.</p>
+          <p className="pt-1">
+            {mobile ? 'Press and hold' : 'Right-click'} the map to set your location, estimate coverage or draw a link profile.
+          </p>
         </div>
       </div>
       <div className="relative min-w-0 flex-1">
         <div ref={container} className="size-full" />
-        <div className="absolute top-3 left-3 flex flex-col items-start gap-2">
-          <div className="flex gap-2">
+        {/* Kept clear of the zoom buttons on the right. */}
+        <div ref={controls} className="absolute top-3 left-3 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
+          <div className="flex flex-wrap gap-2">
+            {mobile && (
+              <Button size="sm" variant="outline" className="h-8 bg-card" onClick={() => setListOpen(true)} aria-label="Node list">
+                <List className="size-4" />
+              </Button>
+            )}
             <Button size="sm" variant="outline" className="h-8 bg-card" onClick={estimateOwn} title="Estimate the coverage of this radio">
               <Radar className="size-4" />
               Coverage
@@ -956,6 +1173,7 @@ export function MapView() {
             </Button>
           </div>
           {trafficOn && trafficMin && <TrafficButton />}
+          {trackedCount > 0 && trackingMin && <TrackingButton />}
           {offline && <div className="rounded-md border bg-card px-3 py-1.5 text-xs text-muted-foreground">Map tiles unavailable offline. Node positions are still shown.</div>}
         </div>
         {menu && (
@@ -995,7 +1213,15 @@ export function MapView() {
         )}
       </div>
       {docked && (
-        <aside className="w-[360px] shrink-0 overflow-y-auto border-l bg-card" aria-label="Map tools">
+        <aside
+          ref={sheet}
+          aria-label="Map tools"
+          className={cn(
+            'shrink-0 overflow-y-auto bg-card',
+            // Phones: a sheet over the bottom of the map.
+            mobile ? 'absolute inset-x-0 bottom-0 z-20 max-h-[55%] rounded-t-xl border-t shadow-[0_-2px_8px_rgba(0,0,0,0.08)]' : 'w-[360px] border-l',
+          )}
+        >
           {panels.map((panel, i) => (
             <Fragment key={i}>
               {i > 0 && <div className="border-t" />}

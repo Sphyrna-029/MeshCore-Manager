@@ -147,6 +147,8 @@
   body,
   #root {
     height: 100%;
+    /* Phones: the visible height, which 100% overshoots while the browser's toolbars show. */
+    height: 100dvh;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
@@ -158,10 +160,13 @@
   }
 }
 
-/* Thin scrollbars that match the surface instead of the OS default. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+/* Thin scrollbars that match the surface instead of the OS default. In the base layer so a
+   utility can still hide one. */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
 }
 
 .maplibregl-popup-content {

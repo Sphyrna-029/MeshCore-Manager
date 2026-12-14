@@ -33,7 +33,7 @@ export function ToolsView() {
     <div className="flex h-full flex-col">
       <PageHeader title="Tools" subtitle="Diagnostics for your radio and the mesh around it" />
       <Tabs defaultValue="rxlog" className="flex min-h-0 flex-1 flex-col gap-0">
-        <TabsList className="px-6 pt-3">
+        <TabsList className="overflow-x-auto px-4 pt-3 pointer-coarse:[scrollbar-width:none] md:px-6 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
             <TabsTrigger value="rxlog">RX log</TabsTrigger>
             <TabsTrigger value="trace">Trace path</TabsTrigger>
             <TabsTrigger value="noise">Noise floor</TabsTrigger>
@@ -43,17 +43,17 @@ export function ToolsView() {
         <TabsContent value="rxlog" className="min-h-0 flex-1">
           <RxLog />
         </TabsContent>
-        <TabsContent value="trace" className="overflow-y-auto p-6">
+        <TabsContent value="trace" className="overflow-y-auto p-4 md:p-6">
           <TraceTool />
         </TabsContent>
-        <TabsContent value="noise" className="overflow-y-auto p-6">
+        <TabsContent value="noise" className="overflow-y-auto p-4 md:p-6">
           <NoiseTool />
         </TabsContent>
-        <TabsContent value="stats" className="overflow-y-auto p-6">
+        <TabsContent value="stats" className="overflow-y-auto p-4 md:p-6">
           <StatsTool />
         </TabsContent>
         {fw >= 14 && (
-          <TabsContent value="cli" className="overflow-y-auto p-6">
+          <TabsContent value="cli" className="overflow-y-auto p-4 md:p-6">
             <CompanionCli />
           </TabsContent>
         )}
@@ -79,9 +79,9 @@ function RxLog() {
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
           <Select value={type} onValueChange={setType}>
-            <SelectTrigger size="sm" className="w-44">
+            <SelectTrigger size="sm" className="w-40 sm:w-44">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -100,7 +100,7 @@ function RxLog() {
           <Button size="sm" variant="outline" onClick={() => useMesh.getState().set({ rxLog: [] })}>
             <Trash2 className="size-4" /> Clear
           </Button>
-          <span className="ml-auto text-xs text-muted-foreground">{log.length} packets heard this session</span>
+          <span className="w-full text-xs text-muted-foreground sm:ml-auto sm:w-auto">{log.length} packets heard this session</span>
         </div>
         <div className="flex-1 overflow-y-auto">
           {shown.length === 0 ? (
@@ -109,14 +109,15 @@ function RxLog() {
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-background text-muted-foreground">
                 <tr className="border-b">
-                  <th className="py-2 pl-6 text-left font-medium">Time</th>
+                  <th className="py-2 pl-4 text-left font-medium md:pl-6">Time</th>
                   <th className="px-2 py-2 text-left font-medium">Route</th>
                   <th className="px-2 py-2 text-left font-medium">Type</th>
                   <th className="px-2 py-2 text-right font-medium">Hops</th>
                   <th className="px-2 py-2 text-right font-medium">SNR</th>
-                  <th className="px-2 py-2 text-right font-medium">RSSI</th>
-                  <th className="px-2 py-2 text-right font-medium">Bytes</th>
-                  <th className="py-2 pr-6 pl-2 text-left font-medium">Details</th>
+                  {/* A phone keeps the first five columns; the rest are in the packet view. */}
+                  <th className="hidden px-2 py-2 text-right font-medium md:table-cell">RSSI</th>
+                  <th className="hidden px-2 py-2 text-right font-medium md:table-cell">Bytes</th>
+                  <th className="hidden py-2 pr-6 pl-2 text-left font-medium md:table-cell">Details</th>
                 </tr>
               </thead>
               <tbody className="font-mono">
@@ -126,14 +127,14 @@ function RxLog() {
                     onClick={() => setSelected(i)}
                     className={cn('cursor-pointer border-b hover:bg-accent/60', selected?.id === i.id && 'bg-accent')}
                   >
-                    <td className="py-1.5 pl-6">{formatClock(i.at, use24h)}</td>
+                    <td className="py-1.5 pl-4 md:pl-6">{formatClock(i.at, use24h)}</td>
                     <td className="px-2">{i.packet ? RouteTypeName[i.packet.routeType] : '?'}</td>
                     <td className="px-2">{i.packet ? (PayloadTypeName[i.packet.payloadType] ?? i.packet.payloadType) : 'undecodable'}</td>
                     <td className="px-2 text-right">{i.packet?.hops.length ?? ''}</td>
-                    <td className="px-2 text-right">{i.snr.toFixed(1)}</td>
-                    <td className="px-2 text-right">{i.rssi}</td>
-                    <td className="px-2 text-right">{i.raw.length}</td>
-                    <td className="max-w-0 truncate py-1.5 pr-6 pl-2 font-sans">{detail(i)}</td>
+                    <td className="px-2 pr-4 text-right md:pr-2">{i.snr.toFixed(1)}</td>
+                    <td className="hidden px-2 text-right md:table-cell">{i.rssi}</td>
+                    <td className="hidden px-2 text-right md:table-cell">{i.raw.length}</td>
+                    <td className="hidden max-w-0 truncate py-1.5 pr-6 pl-2 font-sans md:table-cell">{detail(i)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -142,7 +143,8 @@ function RxLog() {
         </div>
       </div>
       {selected && (
-        <aside className="w-[340px] shrink-0 space-y-3 overflow-y-auto border-l p-4 text-sm">
+        // On a phone the packet covers the log until closed.
+        <aside className="fixed inset-0 z-40 space-y-3 overflow-y-auto bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))] text-sm md:static md:z-auto md:w-[340px] md:shrink-0 md:border-l md:pt-4">
           <div className="flex items-center justify-between">
             <h3 className="font-medium">Packet</h3>
             <Button size="icon" variant="ghost" className="size-7" onClick={() => setSelected(null)} aria-label="Close">

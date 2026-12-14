@@ -41,7 +41,7 @@ export function GifPicker({ onPick, maxBytes }: { onPick: (url: string) => void;
   const linkTooLong = new TextEncoder().encode(link.trim()).length > maxBytes
 
   return (
-    <div className="flex h-[400px] w-[360px] flex-col">
+    <div className="flex h-[min(400px,60dvh)] w-[min(360px,calc(100vw-1rem))] flex-col">
       {ready ? (
         <>
           <div className="relative p-2">

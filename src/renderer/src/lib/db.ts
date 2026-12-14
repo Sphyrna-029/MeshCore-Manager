@@ -90,6 +90,24 @@ export interface ContactNote {
   updatedAt: number
 }
 
+/**
+ * One place a tracked node was seen. Fixes within a few metres of the last one extend it (`until`) rather than adding
+ * a new point, so a node standing still stays one point. Kept on this computer only, shared by every radio.
+ */
+export interface TrackPoint {
+  id?: number
+  /** The node's full public key, hex. */
+  key: string
+  /** When it was first seen here (local time, ms). */
+  at: number
+  /** When it was last seen here. */
+  until: number
+  lat: number
+  lon: number
+  /** Where the position came from: the node's advert, or a telemetry request. */
+  source: 'advert' | 'telemetry'
+}
+
 export interface RemoteAuth {
   deviceKey: string
   key: string
@@ -102,6 +120,7 @@ class MeshDb extends Dexie {
   contacts!: Dexie.Table<CachedContact, [string, string]>
   auth!: Dexie.Table<RemoteAuth, [string, string]>
   notes!: Dexie.Table<ContactNote, string>
+  trackPoints!: EntityTable<TrackPoint, 'id'>
 
   constructor() {
     super('meshcore-desktop')
@@ -112,6 +131,7 @@ class MeshDb extends Dexie {
       auth: '[deviceKey+key]',
     })
     this.version(2).stores({ notes: 'key' })
+    this.version(3).stores({ trackPoints: '++id, key, [key+at]' })
   }
 }
 

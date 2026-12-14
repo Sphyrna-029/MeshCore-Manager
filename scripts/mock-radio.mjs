@@ -97,7 +97,8 @@ const contact = (name, type, seed, first, path, loc, advAgo) => ({
 })
 
 const contacts = [
-  contact('Alice', 1, 'alice', 0xa1, [0x3a], { lat: -36.8705, lon: 174.7762 }, 120),
+  // Walks a loop around town (see walkerAt): her adverts and telemetry carry where she is, for node tracking.
+  { ...contact('Alice', 1, 'alice', 0xa1, [0x3a], { lat: -36.8705, lon: 174.7762 }, 120), moving: true },
   contact('Bob', 1, 'bob', 0xb0, null, { lat: -36.9021, lon: 174.8203 }, 1800),
   contact('Ridge Repeater', 2, 'ridge', 0x3a, [], { lat: -36.9104, lon: 174.6931 }, 300),
   contact('Harbour Repeater', 2, 'harbour', 0x7c, [0x3a], { lat: -36.8402, lon: 174.8115 }, 900),
@@ -176,8 +177,23 @@ function statusData() {
     .u16(14).u16(380).u32(9120).u32(3).get()
 }
 
+/** Where a walking contact is: a loop of about 1.8 km across, once every 10 minutes. */
+function walkerAt(ms) {
+  const t = (ms / 600_000) * 2 * Math.PI
+  return { lat: -36.8705 + 0.008 * Math.sin(t), lon: 174.7762 + 0.01 * Math.cos(t) }
+}
+
 function telemetry(c) {
   const lpp = w().u8(1).u8(116).bytes(Buffer.from([0x01, 0x98])) // 4.08 V, big-endian per Cayenne
+  if (c?.moving) {
+    // Cayenne GPS: latitude and longitude in 0.0001°, altitude in 0.01 m, each a signed 24-bit big-endian number.
+    const { lat, lon } = walkerAt(Date.now())
+    const g = Buffer.alloc(9)
+    g.writeIntBE(Math.round(lat * 1e4), 0, 3)
+    g.writeIntBE(Math.round(lon * 1e4), 3, 3)
+    g.writeIntBE(4200, 6, 3) // 42 m
+    lpp.u8(1).u8(136).bytes(g)
+  }
   if (!c || c.type === 4) {
     const t = Buffer.alloc(2); t.writeInt16BE(184) // 18.4 °C
     lpp.u8(2).u8(103).bytes(t).u8(2).u8(104).u8(143) // 71.5 %
@@ -254,6 +270,7 @@ const server = net.createServer((sock) => {
       const live = contacts.filter((x) => !x.stale)
       const c = live[Math.floor(Math.random() * live.length)]
       const hops = c.outPathLen === 0xff ? [0x3a, 0x7c] : [...c.outPath].reverse()
+      if (c.moving) Object.assign(c, walkerAt(Date.now()))
       rx(advertPacket(c, hops))
       c.lastAdvert = now()
       send(w().u8(Push.Advert).bytes(c.publicKey).get())

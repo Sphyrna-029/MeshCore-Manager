@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Bell, BellOff, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Bell, BellOff, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -167,7 +167,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
   let lastDay = ''
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+      <header className="box-content flex h-14 shrink-0 items-center gap-3 border-b pt-[env(safe-area-inset-top)] pr-2 pl-1 md:px-4">
+        <Button size="icon" variant="ghost" className="-mr-2 size-10 md:hidden" aria-label="Back to chats" onClick={() => useUi.getState().set({ activeConv: null })}>
+          <ChevronLeft className="size-5" />
+        </Button>
         <Avatar name={info.title} seed={info.keyHex} type={info.type} size={32} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{info.title}</h2>
@@ -180,7 +183,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search messages"
-              className="h-8 w-56"
+              className="h-8 w-32 sm:w-56"
               onKeyDown={(e) => e.key === 'Escape' && (setSearch(''), setSearchOpen(false))}
             />
             <Button size="icon" variant="ghost" className="size-8" aria-label="Close search" onClick={() => (setSearch(''), setSearchOpen(false))}>

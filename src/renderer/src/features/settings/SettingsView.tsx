@@ -55,7 +55,7 @@ export function SettingsView() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Settings" subtitle={online ? 'Radio settings are saved on the device' : 'Connect a radio to change its settings'} />
-      <div className="flex gap-5 border-b px-6 pt-3 text-sm" role="tablist">
+      <div className="flex gap-5 overflow-x-auto border-b px-4 pt-3 text-sm pointer-coarse:[scrollbar-width:none] md:px-6" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -64,7 +64,7 @@ export function SettingsView() {
             disabled={t.needsRadio && !online}
             onClick={() => setTab(t.id)}
             className={cn(
-              '-mb-px border-b-2 pb-2 transition-colors duration-150 disabled:opacity-40',
+              '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
               current === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
@@ -73,7 +73,7 @@ export function SettingsView() {
         ))}
       </div>
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-2xl space-y-8 p-6">
+        <div className="max-w-2xl space-y-8 p-4 md:p-6">
           {current === 'device' && <DeviceTab />}
           {current === 'radio' && <RadioTab />}
           {current === 'contacts' && <ContactsTab />}
@@ -100,21 +100,22 @@ function Section({ title, description, children }: { title: string; description?
   )
 }
 
-function Row({ label, hint, htmlFor, children }: { label: string; hint?: ReactNode; htmlFor?: string; children: ReactNode }) {
+/** A label with its controls. On a phone the controls go under the label, except for a switch (`inline`). */
+function Row({ label, hint, htmlFor, inline = false, children }: { label: string; hint?: ReactNode; htmlFor?: string; inline?: boolean; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-6">
-      <div className="min-w-0 pt-1.5">
+    <div className={cn('flex items-start justify-between', inline ? 'gap-4 sm:gap-6' : 'flex-col gap-2 sm:flex-row sm:gap-6')}>
+      <div className="min-w-0 sm:pt-1.5">
         <Label htmlFor={htmlFor}>{label}</Label>
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
+      <div className={cn('flex items-center gap-2', inline ? 'shrink-0 pt-1' : 'max-w-full flex-wrap sm:shrink-0 sm:flex-nowrap')}>{children}</div>
     </div>
   )
 }
 
 function ToggleRow({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <Row label={label} hint={hint}>
+    <Row label={label} hint={hint} inline>
       <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} />
     </Row>
   )
