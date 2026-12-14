@@ -131,6 +131,39 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
           : 'Routes are saved for messages that arrive while the app is connected. This one arrived earlier, or while the app was closed.',
     })
 
+  // Time, route and signal. On a coloured bubble they take the bubble's text colour.
+  const onBubble = !mediaOnly
+  const cornerMeta = onBubble && media.length === 0
+  const hops = !out && showSignal && m.pathLen !== undefined ? (m.pathLen === 0xff ? 'direct' : hopLabel(m.pathLen)) : null
+  const meta = (
+    <span
+      className={cn(
+        'inline-flex items-center gap-2 text-[11px] leading-none whitespace-nowrap',
+        out && onBubble ? 'text-bubble-out-foreground/85' : 'text-muted-foreground',
+      )}
+    >
+      {hops && (
+        <button
+          className={cn('underline-offset-2 hover:text-foreground', routable && 'underline decoration-dotted')}
+          onClick={routable ? showOnMap : explainNoRoute}
+          title={routable ? 'Show route on map' : 'No route recorded'}
+        >
+          {hops}
+        </button>
+      )}
+      {!out && showSignal && m.snr !== undefined && <span>SNR {m.snr.toFixed(1)}</span>}
+      <Tooltip>
+        <TooltipTrigger className="cursor-default">{formatClock(m.receivedAt, use24h)}</TooltipTrigger>
+        <TooltipContent>
+          {out ? 'Sent' : 'Received'} {new Date(m.receivedAt).toLocaleString()}
+          {!out && <br />}
+          {!out && `Sender clock ${new Date(m.senderTimestamp * 1000).toLocaleString()}`}
+        </TooltipContent>
+      </Tooltip>
+      {out && <Status m={m} onRelays={routable ? showOnMap : undefined} />}
+    </span>
+  )
+
   return (
     <div
       id={m.id !== undefined ? `msg-${m.id}` : undefined}
@@ -150,7 +183,7 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
             <ContextMenuTrigger asChild>
               <div
                 className={cn(
-                  'min-w-0 rounded-lg px-3 py-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap',
+                  'relative min-w-0 rounded-lg px-3 py-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap',
                   out ? 'bg-bubble-out text-bubble-out-foreground' : 'border bg-bubble-in',
                   m.mentionsMe && 'ring-1 ring-mention',
                   mediaOnly && 'bg-transparent p-0 border-0',
@@ -168,9 +201,19 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
                   </button>
                 )}
                 {!mediaOnly && <RichText text={m.text} selfName={selfName} highlight={highlight} />}
+                {/* The details sit in the bubble's corner. An invisible copy at the end of the text keeps the last line clear of them. */}
+                {cornerMeta && (
+                  <>
+                    <span className="invisible ml-3 inline-block align-baseline" aria-hidden>
+                      {meta}
+                    </span>
+                    <span className="absolute right-3 bottom-[7px]">{meta}</span>
+                  </>
+                )}
                 {media.map((x) => (
                   <MediaEmbed key={x.src} media={x} isPublic={isPublic} />
                 ))}
+                {!cornerMeta && !mediaOnly && <div className="mt-1 flex justify-end">{meta}</div>}
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent>
@@ -208,35 +251,15 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
             </Tooltip>
           )}
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
-          <Tooltip>
-            <TooltipTrigger className="cursor-default">{formatClock(m.receivedAt, use24h)}</TooltipTrigger>
-            <TooltipContent>
-              {out ? 'Sent' : 'Received'} {new Date(m.receivedAt).toLocaleString()}
-              {!out && <br />}
-              {!out && `Sender clock ${new Date(m.senderTimestamp * 1000).toLocaleString()}`}
-            </TooltipContent>
-          </Tooltip>
-          {!out && showSignal && m.pathLen !== undefined && (
-            <>
-              <span aria-hidden>·</span>
-              <button
-                className={cn('underline-offset-2 hover:text-foreground', routable && 'underline decoration-dotted')}
-                onClick={routable ? showOnMap : explainNoRoute}
-                title={routable ? 'Show route on map' : 'No route recorded'}
-              >
-                {m.pathLen === 0xff ? 'direct' : hopLabel(m.pathLen)}
-              </button>
-            </>
-          )}
-          {!out && showSignal && m.snr !== undefined && (
-            <>
-              <span aria-hidden>·</span>
-              <span>SNR {m.snr.toFixed(1)}</span>
-            </>
-          )}
-          {out && <Status m={m} onRelays={routable ? showOnMap : undefined} />}
-        </div>
+        {mediaOnly && <div className="mt-0.5 px-1">{meta}</div>}
+        {out && m.status === 'failed' && (
+          <button
+            className="mt-0.5 flex items-center gap-1 px-1 text-[11px] text-destructive hover:underline"
+            onClick={() => resend(m.id!).catch((e) => toast.error(errorText(e)))}
+          >
+            <CircleAlert className="size-3" /> Not delivered. Retry
+          </button>
+        )}
       </div>
     </div>
   )
@@ -250,25 +273,17 @@ function Status({ m, onRelays }: { m: StoredMessage; onRelays?: () => void }) {
         {m.attempt ? `retry ${m.attempt}` : ''}
       </span>
     )
-  if (m.status === 'failed')
-    return (
-      <button
-        className="flex items-center gap-1 text-destructive hover:underline"
-        onClick={() => resend(m.id!).catch((e) => toast.error(errorText(e)))}
-      >
-        <CircleAlert className="size-3" /> Not delivered · retry
-      </button>
-    )
+  if (m.status === 'failed') return <CircleAlert className="size-3.5" aria-label="Not delivered" />
   if (m.status === 'delivered')
     return (
       <Tooltip>
-        <TooltipTrigger className="flex items-center gap-1 text-success" aria-label="Delivered">
+        <TooltipTrigger className="flex items-center gap-1" aria-label="Delivered">
           <CheckCheck className="size-3.5" />
         </TooltipTrigger>
         <TooltipContent>
-          Delivered{m.roundTripMs ? ` · round trip ${(m.roundTripMs / 1000).toFixed(1)} s` : ''}
-          {m.flood !== undefined ? ` · ${m.flood ? 'flood' : 'direct path'}` : ''}
-          {m.attempt ? ` · attempt ${m.attempt + 1}` : ''}
+          Delivered{m.roundTripMs ? ` in ${(m.roundTripMs / 1000).toFixed(1)} s` : ''}
+          {m.flood !== undefined ? (m.flood ? ' by flood' : ' along the stored path') : ''}
+          {m.attempt ? `, on attempt ${m.attempt + 1}` : ''}
         </TooltipContent>
       </Tooltip>
     )
@@ -278,7 +293,7 @@ function Status({ m, onRelays }: { m: StoredMessage; onRelays?: () => void }) {
       <Check className="size-3" />
       {m.repeats !== undefined && m.repeats > 0 && (
         <Tooltip>
-          <TooltipTrigger className={cn('flex items-center gap-0.5', onRelays && 'hover:text-foreground')} onClick={onRelays}>
+          <TooltipTrigger className={cn('flex items-center gap-0.5 underline-offset-2', onRelays && 'hover:underline')} onClick={onRelays}>
             <Repeat2 className="size-3" />
             {m.repeats}
           </TooltipTrigger>

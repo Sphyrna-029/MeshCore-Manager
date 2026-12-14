@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { Feature, FeatureCollection } from 'geojson'
-import { Activity, Crosshair, Footprints, List, Mountain, Radar, Search, X } from 'lucide-react'
+import { Activity, Crosshair, Footprints, List, Mountain, PanelLeftClose, Radar, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { Input } from '@/components/ui/input'
@@ -302,6 +302,8 @@ function syncRoute(m: maplibregl.Map) {
   src.setData({ type: 'FeatureCollection', features })
 }
 
+const LIST_KEY = 'meshcore-map-list'
+
 export function MapView() {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
@@ -316,6 +318,17 @@ export function MapView() {
   const mobile = useIsMobile()
   /** Phones: the node list covers the map while open. */
   const [listOpen, setListOpen] = useState(false)
+  /** Desktop: the node list can be hidden to give the map more room. Remembered. */
+  const [listShown, setListShownState] = useState(() => localStorage.getItem(LIST_KEY) !== 'hidden')
+  const setListShown = (shown: boolean) => {
+    setListShownState(shown)
+    try {
+      localStorage.setItem(LIST_KEY, shown ? 'shown' : 'hidden')
+    } catch {
+      /* storage disabled */
+    }
+  }
+  const openList = () => (mobile ? setListOpen(true) : setListShown(true))
   const dark = useIsDark()
   const contacts = useMesh((s) => s.contacts)
   const lastHeard = useMesh((s) => s.lastHeard)
@@ -1074,15 +1087,19 @@ export function MapView() {
       <div
         className={cn(
           'flex w-[260px] shrink-0 flex-col border-r',
-          mobile && (listOpen ? 'absolute inset-0 z-30 w-full border-r-0 bg-background' : 'hidden'),
+          mobile ? (listOpen ? 'absolute inset-0 z-30 w-full border-r-0 bg-background' : 'hidden') : !listShown && 'hidden',
         )}
       >
         <div className="flex h-14 items-center border-b px-4">
           <h1 className="text-base font-semibold">Map</h1>
           <span className="ml-auto text-xs text-muted-foreground">{located.length} with location</span>
-          {mobile && (
+          {mobile ? (
             <Button size="icon" variant="ghost" className="-mr-2 ml-2 size-10" onClick={() => setListOpen(false)} aria-label="Close node list">
               <X className="size-4" />
+            </Button>
+          ) : (
+            <Button size="icon" variant="ghost" className="-mr-2 ml-2 size-8" onClick={() => setListShown(false)} aria-label="Hide node list" title="Hide node list">
+              <PanelLeftClose className="size-4" />
             </Button>
           )}
         </div>
@@ -1140,8 +1157,8 @@ export function MapView() {
         {/* Kept clear of the zoom buttons on the right. */}
         <div ref={controls} className="absolute top-3 left-3 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
           <div className="flex flex-wrap gap-2">
-            {mobile && (
-              <Button size="sm" variant="outline" className="h-8 bg-card" onClick={() => setListOpen(true)} aria-label="Node list">
+            {(mobile || !listShown) && (
+              <Button size="sm" variant="outline" className="h-8 bg-card" onClick={openList} aria-label="Node list" title="Node list">
                 <List className="size-4" />
               </Button>
             )}

@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/globals.css'
 import App from './App'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { installBrowserShim } from './lib/browserShim'
 import { registerPwa } from './lib/pwa'
 
@@ -13,6 +14,8 @@ if (!window.meshcore) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary scope="app">
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

@@ -43,7 +43,9 @@ export function RemotePanel({ contact }: { contact: Contact }) {
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Remote management</h3>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {roleName(login)} · {relativeTime(login.at)}
+          <span>
+            {roleName(login)}, logged in {relativeTime(login.at)}
+          </span>
           <Button size="sm" variant="ghost" className="h-7" onClick={() => void logoutFrom(contact)}>
             Log out
           </Button>

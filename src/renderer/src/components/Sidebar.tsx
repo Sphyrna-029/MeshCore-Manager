@@ -58,7 +58,7 @@ export function RadioStatus({ withBattery = false }: { withBattery?: boolean }) 
   const charge = withBattery && online && battery && battery.milliVolts > 0 ? `, ${batteryPercent(battery.milliVolts)}%` : ''
   return (
     <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-semibold">{self?.name ?? 'MeshCore Desktop'}</p>
+      <p className="truncate text-sm font-semibold">{self?.name ?? 'No radio'}</p>
       <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
         {busy ? <Loader2 className="size-3 animate-spin" /> : online ? <Plug className="size-3 text-success" /> : <Unplug className="size-3" />}
         <span className="truncate">
@@ -162,7 +162,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-[248px] shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
-      <div className="flex h-14 items-center gap-3 border-b px-4">
+      <div className="flex h-14 items-center gap-2 border-b px-4">
         <RadioStatus />
         <ConnectionControl />
       </div>
@@ -216,11 +216,11 @@ export function Sidebar() {
             </TooltipTrigger>
             <TooltipContent>
               {(battery.milliVolts / 1000).toFixed(2)} V
-              {battery.totalKb ? ` · storage ${battery.usedKb}/${battery.totalKb} KB` : ''}
+              {battery.totalKb ? `, storage ${battery.usedKb} of ${battery.totalKb} KB used` : ''}
             </TooltipContent>
           </Tooltip>
         ) : (
-          <span>{status === 'disconnected' && hasHistory ? 'Offline · saved history' : ''}</span>
+          <span>{status === 'disconnected' && hasHistory ? 'Offline, showing saved history' : ''}</span>
         )}
         <div className="ml-auto">
           <AdvertMenu />

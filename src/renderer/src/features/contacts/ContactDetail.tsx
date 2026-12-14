@@ -171,7 +171,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
 
         {pings.length > 0 && <PingList pings={pings} direct={contact.outPathLen === 0xff} use24h={use24h} />}
 
-        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-sm">
+        <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-2 text-sm">
           <Field label="Public key">
             <button
               className="flex items-center gap-1.5 text-left font-mono text-xs break-all hover:underline"
@@ -180,7 +180,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
                 toast.success('Public key copied')
               }}
             >
-              {keyHex}
+              <span className="max-w-[32ch]">{keyHex}</span>
               <Copy className="size-3 shrink-0" />
             </button>
           </Field>

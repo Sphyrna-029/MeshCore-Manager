@@ -109,15 +109,16 @@ function RxLog() {
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-background text-muted-foreground">
                 <tr className="border-b">
-                  <th className="py-2 pl-4 text-left font-medium md:pl-6">Time</th>
-                  <th className="px-2 py-2 text-left font-medium">Route</th>
-                  <th className="px-2 py-2 text-left font-medium">Type</th>
-                  <th className="px-2 py-2 text-right font-medium">Hops</th>
-                  <th className="px-2 py-2 text-right font-medium">SNR</th>
+                  {/* w-px: each column takes only what it needs, so Details gets the rest. */}
+                  <th className="w-px py-2 pl-4 text-left font-medium md:pl-6">Time</th>
+                  <th className="w-px px-3 py-2 text-left font-medium">Route</th>
+                  <th className="w-px px-3 py-2 text-left font-medium">Type</th>
+                  <th className="w-px px-3 py-2 text-right font-medium">Hops</th>
+                  <th className="w-px px-3 py-2 text-right font-medium">SNR</th>
                   {/* A phone keeps the first five columns; the rest are in the packet view. */}
-                  <th className="hidden px-2 py-2 text-right font-medium md:table-cell">RSSI</th>
-                  <th className="hidden px-2 py-2 text-right font-medium md:table-cell">Bytes</th>
-                  <th className="hidden py-2 pr-6 pl-2 text-left font-medium md:table-cell">Details</th>
+                  <th className="hidden w-px px-3 py-2 text-right font-medium md:table-cell">RSSI</th>
+                  <th className="hidden w-px px-3 py-2 text-right font-medium md:table-cell">Bytes</th>
+                  <th className="hidden py-2 pr-6 pl-3 text-left font-medium md:table-cell">Details</th>
                 </tr>
               </thead>
               <tbody className="font-mono">
@@ -127,14 +128,14 @@ function RxLog() {
                     onClick={() => setSelected(i)}
                     className={cn('cursor-pointer border-b hover:bg-accent/60', selected?.id === i.id && 'bg-accent')}
                   >
-                    <td className="py-1.5 pl-4 md:pl-6">{formatClock(i.at, use24h)}</td>
-                    <td className="px-2">{i.packet ? RouteTypeName[i.packet.routeType] : '?'}</td>
-                    <td className="px-2">{i.packet ? (PayloadTypeName[i.packet.payloadType] ?? i.packet.payloadType) : 'undecodable'}</td>
-                    <td className="px-2 text-right">{i.packet?.hops.length ?? ''}</td>
-                    <td className="px-2 pr-4 text-right md:pr-2">{i.snr.toFixed(1)}</td>
-                    <td className="hidden px-2 text-right md:table-cell">{i.rssi}</td>
-                    <td className="hidden px-2 text-right md:table-cell">{i.raw.length}</td>
-                    <td className="hidden max-w-0 truncate py-1.5 pr-6 pl-2 font-sans md:table-cell">{detail(i)}</td>
+                    <td className="py-1.5 pl-4 whitespace-nowrap md:pl-6">{formatClock(i.at, use24h)}</td>
+                    <td className="px-3">{i.packet ? RouteTypeName[i.packet.routeType] : '?'}</td>
+                    <td className="px-3 whitespace-nowrap">{i.packet ? (PayloadTypeName[i.packet.payloadType] ?? i.packet.payloadType) : 'undecodable'}</td>
+                    <td className="px-3 text-right">{i.packet?.hops.length ?? ''}</td>
+                    <td className="px-3 pr-4 text-right md:pr-3">{i.snr.toFixed(1)}</td>
+                    <td className="hidden px-3 text-right md:table-cell">{i.rssi}</td>
+                    <td className="hidden px-3 text-right md:table-cell">{i.raw.length}</td>
+                    <td className="hidden max-w-0 truncate py-1.5 pr-6 pl-3 font-sans md:table-cell">{detail(i)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -173,9 +174,12 @@ function RxLog() {
                 <>
                   <dt className="text-muted-foreground">Advert</dt>
                   <dd>
-                    {selected.packet.advert.name ?? '(no name)'} · {['?', 'companion', 'repeater', 'room', 'sensor'][selected.packet.advert.type] ?? '?'}
-                    {selected.packet.advert.lat !== undefined &&
-                      ` · ${selected.packet.advert.lat.toFixed(4)}, ${selected.packet.advert.lon!.toFixed(4)}`}
+                    {selected.packet.advert.name ?? '(no name)'}, {['?', 'companion', 'repeater', 'room', 'sensor'][selected.packet.advert.type] ?? '?'}
+                    {selected.packet.advert.lat !== undefined && (
+                      <span className="block">
+                        {selected.packet.advert.lat.toFixed(4)}, {selected.packet.advert.lon!.toFixed(4)}
+                      </span>
+                    )}
                   </dd>
                 </>
               )}

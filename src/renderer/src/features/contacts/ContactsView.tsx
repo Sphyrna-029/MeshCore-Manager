@@ -26,22 +26,26 @@ import { BlockedList } from './BlockedList'
 import { findBlockedKey } from '@/lib/blocks'
 import { useBlocks } from '@/store/blocks'
 
-type Tab = 'all' | 'chat' | 'repeater' | 'room' | 'sensor' | 'fav' | 'discovered' | 'clashes' | 'blocked'
+type Tab = 'all' | 'fav' | 'discovered' | 'clashes' | 'blocked'
+/** Node type to list, as an AdvType number, or every type. */
+type TypeFilter = 'any' | `${number}`
 type Sort = 'heard' | 'fav' | 'name' | 'hops'
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'chat', label: 'Companions' },
-  { id: 'repeater', label: 'Repeaters' },
-  { id: 'room', label: 'Rooms' },
-  { id: 'sensor', label: 'Sensors' },
   { id: 'fav', label: 'Favorites' },
   { id: 'discovered', label: 'Discovered' },
   { id: 'clashes', label: 'Prefix clashes' },
   { id: 'blocked', label: 'Blocked' },
 ]
 
-const TYPE_FOR_TAB: Partial<Record<Tab, number>> = { chat: AdvType.Chat, repeater: AdvType.Repeater, room: AdvType.Room, sensor: AdvType.Sensor }
+const TYPES: Array<{ value: TypeFilter; label: string }> = [
+  { value: 'any', label: 'All types' },
+  { value: `${AdvType.Chat}`, label: 'Companions' },
+  { value: `${AdvType.Repeater}`, label: 'Repeaters' },
+  { value: `${AdvType.Room}`, label: 'Rooms' },
+  { value: `${AdvType.Sensor}`, label: 'Sensors' },
+]
 
 export function ContactsView() {
   const contacts = useMesh((s) => s.contacts)
@@ -53,6 +57,7 @@ export function ContactsView() {
   const detailKey = useUi((s) => s.detailKey)
   const setUi = useUi((s) => s.set)
   const [tab, setTab] = useState<Tab>('all')
+  const [type, setType] = useState<TypeFilter>('any')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<Sort>('heard')
   const [addOpen, setAddOpen] = useState(false)
@@ -77,14 +82,14 @@ export function ContactsView() {
       return clashes.list.flatMap((cl) => cl.nodes.map((n) => all[n.key]).filter((c): c is Contact => !!c && matches(c)))
     }
     if (show === 'blocked') return []
-    const src =
+    const ofType = (c: Contact) => type === 'any' || c.type === Number(type)
+    const src = (
       show === 'discovered'
         ? Object.values(discovered)
             .map((d) => d.contact)
             .filter((c) => !findBlockedKey(blocks, toHex(c.publicKey)))
-        : Object.values(contacts).filter((c) =>
-            show === 'all' ? true : show === 'fav' ? (c.flags & ContactFlag.Favourite) !== 0 : c.type === TYPE_FOR_TAB[show],
-          )
+        : Object.values(contacts).filter((c) => show === 'all' || (c.flags & ContactFlag.Favourite) !== 0)
+    ).filter(ofType)
     const heard = (k: string, adv: number) => lastHeard[k] ?? adv * 1000
     const nameOf = (c: Contact) => displayName(toHex(c.publicKey), c.name, notes)
     return src
@@ -103,7 +108,7 @@ export function ContactsView() {
         }
         return heard(toHex(b.publicKey), b.lastAdvert) - heard(toHex(a.publicKey), a.lastAdvert)
       })
-  }, [contacts, discovered, lastHeard, show, q, sort, notes, clashes, blocks])
+  }, [contacts, discovered, lastHeard, show, type, q, sort, notes, clashes, blocks])
 
   async function refresh() {
     setRefreshing(true)
@@ -156,8 +161,8 @@ export function ContactsView() {
             </>
           }
         />
-        <div className="flex items-center gap-3 border-b px-4 pt-3 md:px-6">
-          <div className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto pb-px text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
+        <div className="tab-rule flex items-center gap-3 px-4 pt-3 md:px-6">
+          <div className="flex min-w-0 flex-1 gap-5 overflow-x-auto text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
             {TABS.map((t) => {
               if (t.id === 'clashes' && clashes.list.length === 0) return null
               if (t.id === 'blocked' && blocks.length === 0) return null
@@ -176,7 +181,7 @@ export function ContactsView() {
                   aria-selected={show === t.id}
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150',
+                    'shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150',
                     show === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -187,13 +192,26 @@ export function ContactsView() {
             })}
           </div>
         </div>
-        <div className="flex items-center gap-2 px-4 py-3 md:px-6">
-          <div className="relative max-w-xs flex-1">
+        {/* A phone puts the search on its own row, with the two filters sharing the next. */}
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
+          <div className="relative w-full sm:w-auto sm:max-w-xs sm:flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search names, notes or key" className="h-8 pl-8" />
           </div>
+          <Select value={type} onValueChange={(v) => setType(v as TypeFilter)} disabled={show === 'clashes' || show === 'blocked'}>
+            <SelectTrigger size="sm" className="flex-1 sm:w-36 sm:flex-none" aria-label="Node type">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TYPES.map((t) => (
+                <SelectItem key={t.value} value={t.value}>
+                  {t.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={sort} onValueChange={(v) => setSort(v as Sort)} disabled={show === 'clashes' || show === 'blocked'}>
-            <SelectTrigger size="sm" className="w-40">
+            <SelectTrigger size="sm" className="flex-1 sm:w-40 sm:flex-none" aria-label="Sort by">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
