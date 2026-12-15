@@ -377,7 +377,7 @@ const server = net.createServer((sock) => {
         if (code === Cmd.SetDevicePin) self.blePin = f.readUInt32LE(1)
         return send(ok())
       case Cmd.ExportContact:
-        return send(w().u8(Resp.ExportContact).bytes(advertPacket((f.length > 1 && byPrefix(f.subarray(1, 33))) || { ...self, type: 1 }, []).subarray(2)).get())
+        return send(w().u8(Resp.ExportContact).bytes(advertPacket((f.length > 1 && byPrefix(f.subarray(1, 33))) || { ...self, type: 1 }, [])).get())
       case Cmd.ExportPrivateKey:
         return send(w().u8(Resp.PrivateKey).bytes(self.privateKey).get())
       case Cmd.SetAdvertName:

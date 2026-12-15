@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { fromHex } from '@/lib/meshcore/bytes'
+import { toHex } from '@/lib/meshcore/bytes'
 import { refreshContacts, requireClient, contactConv } from '@/lib/session'
 import { parseMeshUri } from '@/lib/uri'
 import { addChannel } from '../channels/ChannelDialog'
@@ -24,10 +24,26 @@ export async function addContactFromLink(name: string, publicKey: Uint8Array, ty
   await refreshContacts()
 }
 
-/** Import a contact from the hex advert produced by "Export contact". */
-export async function importAdvertHex(hex: string) {
-  const bytes = fromHex(hex.trim().replace(/^meshcore:\/\/?/, ''))
-  await requireClient().importContact(bytes)
+/**
+ * Import a signed advert, as "Copy signed advert" exports it. The radio treats an imported advert like one it heard, so
+ * with auto-add off it would only list the node as discovered. Storing the contact first makes the import update it
+ * instead; its advert time is left at 0 so the radio doesn't take the import for a replay.
+ */
+export async function importAdvert(a: { bytes: Uint8Array; publicKey: Uint8Array; name: string; type: number; lat?: number; lon?: number }) {
+  const client = requireClient()
+  await client.addOrUpdateContact({
+    publicKey: a.publicKey,
+    type: a.type,
+    flags: 0,
+    outPathLen: 0xff,
+    outPath: new Uint8Array(64),
+    name: a.name,
+    lastAdvert: 0,
+    lat: a.lat ?? 0,
+    lon: a.lon ?? 0,
+    lastMod: 0,
+  })
+  await client.importContact(a.bytes)
   await refreshContacts()
 }
 
@@ -44,8 +60,13 @@ export async function handleDeepLink(url: string) {
     useUi.getState().openConversation(conv)
     toast.success(`Joined ${parsed.name}`)
   } else {
-    await addContactFromLink(parsed.name, parsed.publicKey, parsed.type)
-    toast.success(`Added ${parsed.name}`)
-    useUi.getState().openConversation(contactConv(Array.from(parsed.publicKey, (b) => b.toString(16).padStart(2, '0')).join('')))
+    const key = toHex(parsed.publicKey)
+    // Adding it again would forget the route the radio has learned, so a contact you already have just opens.
+    if (useMesh.getState().contacts[key]) toast(`${parsed.name} is already in your contacts`)
+    else {
+      await addContactFromLink(parsed.name, parsed.publicKey, parsed.type)
+      toast.success(`Added ${parsed.name}`)
+    }
+    useUi.getState().openConversation(contactConv(key))
   }
 }
