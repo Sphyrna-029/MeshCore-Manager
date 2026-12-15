@@ -539,10 +539,12 @@ async function onPush(frame: Frame) {
     case Push.NewAdvert: {
       const key = toHex(frame.contact.publicKey)
       if (isBlockedKey(key)) break
-      setState({
-        discovered: { ...state().discovered, [key]: { contact: frame.contact, at: Date.now() } },
-        lastHeard: { ...state().lastHeard, [key]: Date.now() },
-      })
+      setState({ lastHeard: { ...state().lastHeard, [key]: Date.now() } })
+      // The radio announces every new node this way, whether or not it stored it. One it stored (auto-add) is a contact.
+      await refreshContact(frame.contact.publicKey).catch(() => {})
+      const { [key]: was, ...rest } = state().discovered
+      if (!state().contacts[key]) setState({ discovered: { ...state().discovered, [key]: { contact: frame.contact, at: Date.now() } } })
+      else if (was) setState({ discovered: rest })
       break
     }
     case Push.ContactDeleted:

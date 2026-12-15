@@ -294,11 +294,17 @@ const server = net.createServer((sock) => {
       const lines = ['Testing from the hill, 3 hops out', 'Signal is great this morning', 'Anyone near the harbour?', 'Battery swap done ✅']
       queueChannel(Math.random() < 0.7 ? 0 : 1, Math.random() < 0.5 ? 'Bob' : 'Alice', lines[Math.floor(Math.random() * lines.length)])
     })
+    // A new node advertises. As the firmware does: with manual add off every type is stored; with it on, only the types
+    // ticked in the auto-add config. Either way the app is told with a NewAdvert push.
     later(12000, () => {
-      if (self.manualAddContacts && !byPrefix(discoverable.publicKey.subarray(0, 6))) {
-        rx(advertPacket(discoverable, [0x7c]))
-        send(contactFrame(Push.NewAdvert, { ...discoverable, lastAdvert: now() }))
-      }
+      if (byPrefix(discoverable.publicKey.subarray(0, 6))) return
+      const hops = [0x7c]
+      rx(advertPacket(discoverable, hops))
+      const typeBit = { 1: 0x02, 2: 0x04, 3: 0x08, 4: 0x10 }[discoverable.type] ?? 0
+      const wanted = (self.manualAddContacts & 1) === 0 || (self.autoAdd.config & typeBit) !== 0
+      const near = self.autoAdd.maxHops === 0 || hops.length < self.autoAdd.maxHops
+      if (wanted && near) contacts.push({ ...discoverable, lastAdvert: now(), lastMod: now() })
+      send(contactFrame(Push.NewAdvert, { ...discoverable, lastAdvert: now() }))
     })
   }
 

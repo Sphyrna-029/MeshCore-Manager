@@ -561,6 +561,8 @@ const TELEM_OPTIONS = [
   { value: TelemMode.AllowAll, label: 'Everyone' },
 ]
 
+const TYPE_BITS = AutoAdd.Chat | AutoAdd.Repeater | AutoAdd.Room | AutoAdd.Sensor
+
 function ContactsTab() {
   const self = useMesh((s) => s.selfInfo)!
   const fw = useMesh((s) => s.deviceInfo?.firmwareVer ?? 0)
@@ -592,16 +594,52 @@ function ContactsTab() {
       setAutoAdd({ config, maxHops })
     })
 
+  // The firmware's two settings combine: with manual mode off it stores every new node, whatever the type ticks say; with
+  // manual mode on it still stores the types ticked in the auto-add config (firmware 1.12+). So "off" must clear the ticks.
+  const manual = (self.manualAddContacts & 1) !== 0
+  const addedTypes = !manual ? TYPE_BITS : (autoAdd?.config ?? 0) & TYPE_BITS
+  const autoOn = addedTypes !== 0
+
+  /** Stores new nodes of these types (bits of AutoAdd) automatically; 0 for none. */
+  const setAdding = (types: number) =>
+    save('auto-add', async () => {
+      const c = requireClient()
+      // Ticks first: while manual mode is off they are ignored, so no advert heard in between is stored by mistake.
+      if (autoAdd) {
+        const config = (autoAdd.config & ~TYPE_BITS) | types
+        await c.setAutoAddConfig(config, autoAdd.maxHops)
+        setAutoAdd({ config, maxHops: autoAdd.maxHops })
+      }
+      const manualAddContacts = (self.manualAddContacts & ~1) | (types === TYPE_BITS || (!autoAdd && types) ? 0 : 1)
+      if (manualAddContacts !== self.manualAddContacts) {
+        await c.setOtherParams({
+          manualAddContacts,
+          telemetryModeBase: self.telemetryModeBase,
+          telemetryModeLoc: self.telemetryModeLoc,
+          telemetryModeEnv: self.telemetryModeEnv,
+          advertLocPolicy: self.advertLocPolicy,
+          multiAcks: self.multiAcks,
+        })
+        await refreshSelf()
+      }
+    })
+
   return (
     <>
       <Section title="Adding contacts" description="When a new node's advert is heard.">
         <ToggleRow
           label="Add new nodes automatically"
-          hint="Off: new nodes go to Contacts → Discovered and you choose which to add."
-          checked={self.manualAddContacts === 0}
-          onChange={(v) => void other({ manualAddContacts: v ? 0 : 1 })}
+          hint={
+            !autoOn
+              ? 'Off: new nodes go to Contacts → Discovered and you choose which to add.'
+              : addedTypes === TYPE_BITS
+                ? 'New nodes are stored on the radio as soon as their advert is heard.'
+                : 'New nodes of the types ticked below are stored on the radio. Others go to Contacts → Discovered.'
+          }
+          checked={autoOn}
+          onChange={(v) => void setAdding(v ? TYPE_BITS : 0)}
         />
-        {autoAdd && self.manualAddContacts === 0 && (
+        {autoAdd && autoOn && (
           <>
             <Row label="Types to add">
               <div className="flex flex-wrap gap-3">
@@ -614,7 +652,7 @@ function ContactsTab() {
                   ] as const
                 ).map(([bit, label]) => (
                   <label key={bit} className="flex items-center gap-1.5 text-sm">
-                    <Checkbox checked={(autoAdd.config & bit) !== 0} onCheckedChange={() => void setAuto(autoAdd.config ^ bit, autoAdd.maxHops)} />
+                    <Checkbox checked={(addedTypes & bit) !== 0} onCheckedChange={() => void setAdding(addedTypes ^ bit)} />
                     {label}
                   </label>
                 ))}
