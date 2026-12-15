@@ -3,20 +3,20 @@ import { Button } from '@/components/ui/button'
 import { useUi } from '@/store/ui'
 import { useTracking } from '@/store/tracking'
 import { cn } from '@/lib/utils'
-import { AdvertMenu, ConnectionControl, NAV, RadioStatus, countLabel, showTracking, useNavCounts } from './Sidebar'
+import { AdvertMenu, ConnectionControl, NAV, RadioStatus, countLabel, showTracking, useNavCounts } from './NavRail'
 
 /** Phones: the radio's status and actions, in place of the sidebar's header and footer. */
 export function MobileTopBar() {
   const tracking = useTracking((s) => Object.keys(s.nodes).length)
   return (
     <header className="box-content flex h-14 shrink-0 items-center gap-1 border-b bg-sidebar pt-[env(safe-area-inset-top)] pr-2 pl-4 text-sidebar-foreground">
-      <RadioStatus withBattery />
+      <RadioStatus />
       {tracking > 0 && (
         <Button size="icon" variant="ghost" className="size-10" onClick={showTracking} aria-label={`Tracking ${tracking} ${tracking === 1 ? 'node' : 'nodes'}`}>
           <Footprints className="size-4 text-primary" />
         </Button>
       )}
-      <AdvertMenu iconOnly />
+      <AdvertMenu variant="icon" />
       <ConnectionControl />
     </header>
   )

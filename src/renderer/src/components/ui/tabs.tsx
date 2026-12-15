@@ -12,7 +12,7 @@ function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimi
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
-      className={cn("flex items-end gap-5 border-b text-sm", className)}
+      className={cn("tab-rule flex items-end gap-5 text-sm", className)}
       {...props}
     />
   )
@@ -23,7 +23,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent pb-2 whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150",
+        "inline-flex items-center gap-1.5 border-b-2 border-transparent pb-2 whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150",
         "hover:text-foreground focus-visible:text-foreground focus-visible:underline disabled:pointer-events-none disabled:opacity-50",
         "data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-foreground",
         "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",

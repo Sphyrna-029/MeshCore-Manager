@@ -2,7 +2,9 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { Sidebar } from '@/components/Sidebar'
+import { NavRail } from '@/components/NavRail'
+import { ConnectionBanner } from '@/components/ConnectionBanner'
+import { QuickSwitcher } from '@/components/QuickSwitcher'
 import { MobileTabBar, MobileTopBar } from '@/components/MobileNav'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useApplyTheme } from '@/hooks/useTheme'
@@ -51,19 +53,24 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={400}>
       <div className="flex h-full flex-col md:flex-row">
-        {mobile ? bars && <MobileTopBar /> : <Sidebar />}
-        <main className="min-h-0 min-w-0 flex-1">
-          {view === 'chats' && <ChatsView />}
-          {view === 'contacts' && <ContactsView />}
-          {view === 'map' && <MapView />}
-          {view === 'tools' && <ToolsView />}
-          {view === 'settings' && <SettingsView />}
+        {mobile ? bars && <MobileTopBar /> : <NavRail />}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Phones show the connection in their top bar. */}
+          {!mobile && <ConnectionBanner />}
+          <div className="min-h-0 flex-1">
+            {view === 'chats' && <ChatsView />}
+            {view === 'contacts' && <ContactsView />}
+            {view === 'map' && <MapView />}
+            {view === 'tools' && <ToolsView />}
+            {view === 'settings' && <SettingsView />}
+          </div>
         </main>
         {bars && <MobileTabBar />}
       </div>
       <ConnectDialog />
       <DevicePicker />
       <PairingDialog />
+      <QuickSwitcher />
       <Toaster position={mobile ? 'top-center' : 'bottom-right'} />
     </TooltipProvider>
   )

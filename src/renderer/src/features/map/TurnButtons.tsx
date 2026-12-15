@@ -13,8 +13,8 @@ const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)'
 /** An empty control in MapLibre's own button group, for React to fill. */
 export class ControlSlot implements IControl {
   readonly el = document.createElement('div')
-  constructor() {
-    this.el.className = 'maplibregl-ctrl maplibregl-ctrl-group'
+  constructor(className = 'maplibregl-ctrl maplibregl-ctrl-group') {
+    this.el.className = className
   }
   onAdd() {
     return this.el

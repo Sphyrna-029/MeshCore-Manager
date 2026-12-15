@@ -136,7 +136,7 @@ export function ConversationList() {
               aria-selected={filter === f}
               onClick={() => setFilter(f)}
               className={cn(
-                '-mb-px border-b-2 pb-1 capitalize transition-colors duration-150',
+                'border-b-2 pb-1 capitalize transition-colors duration-150',
                 filter === f ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >

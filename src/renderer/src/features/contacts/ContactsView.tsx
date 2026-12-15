@@ -166,8 +166,8 @@ export function ContactsView() {
             </>
           }
         />
-        <div className="flex items-center gap-3 border-b px-4 pt-3 md:px-6">
-          <div className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto pb-px text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
+        <div className="tab-rule flex items-center gap-3 px-4 pt-3 md:px-6">
+          <div className="flex min-w-0 flex-1 gap-5 overflow-x-auto text-sm pointer-coarse:[scrollbar-width:none]" role="tablist">
             {TABS.map((t) => {
               if (t.id === 'clashes' && clashes.list.length === 0) return null
               if (t.id === 'blocked' && blocks.length === 0) return null
@@ -186,7 +186,7 @@ export function ContactsView() {
                   aria-selected={show === t.id}
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150',
+                    'shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150',
                     show === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                 >

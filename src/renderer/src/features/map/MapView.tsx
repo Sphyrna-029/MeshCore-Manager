@@ -4,10 +4,8 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { Feature, FeatureCollection } from 'geojson'
-import { Activity, Crosshair, Footprints, List, MessagesSquare, Mountain, Radar, Search, X } from 'lucide-react'
+import { Activity, Crosshair, List, MessagesSquare, Mountain, Radar } from 'lucide-react'
 import { toast } from 'sonner'
-import { NodeIcon } from '@/components/NodeIcon'
-import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useIsDark } from '@/hooks/useTheme'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -43,6 +41,7 @@ import { ChatMapButton, ChatMapPanel, bubbleText } from './ChatMapPanel'
 import { createChatBubbles } from './chatBubbles'
 import { useChatMapData } from './useChatMapData'
 import { ControlSlot, TurnButtons } from './TurnButtons'
+import { Legend, NodeFinder, NodeSheet, type NodePick } from './NodeFinder'
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -320,13 +319,11 @@ export function MapView() {
   const [ready, setReady] = useState(false)
   const [offline, setOffline] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; lng: number; lat: number } | null>(null)
-  const [q, setQ] = useState('')
   const mobile = useIsMobile()
   /** Phones: the node list covers the map while open. */
   const [listOpen, setListOpen] = useState(false)
   const dark = useIsDark()
   const contacts = useMesh((s) => s.contacts)
-  const lastHeard = useMesh((s) => s.lastHeard)
   const self = useMesh((s) => s.selfInfo)
   const online = useMesh((s) => s.status === 'connected')
   const focusKey = useUi((s) => s.detailKey)
@@ -534,6 +531,20 @@ export function MapView() {
       setTurnSlot(null)
     }
   }, [view3d])
+
+  // Desktop: what the node colours mean, above the scale bar. Phones have it in the node list.
+  const [legendSlot, setLegendSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const m = map.current
+    if (!m || mobile) return
+    const slot = new ControlSlot('maplibregl-ctrl')
+    m.addControl(slot, 'bottom-left')
+    setLegendSlot(slot.el)
+    return () => {
+      m.removeControl(slot)
+      setLegendSlot(null)
+    }
+  }, [mobile])
 
   // Turning the 3D view on/off: terrain and sky, then the camera.
   const shown3d = useRef(view3d)
@@ -1138,10 +1149,27 @@ export function MapView() {
     fn({ key: null, lat: menu.lat, lon: menu.lng, name })
     setMenu(null)
   }
-  const needle = q.toLowerCase()
-  const filtered = located.filter(
-    (c) => !q || c.name.toLowerCase().includes(needle) || notes[toHex(c.publicKey)]?.nickname?.toLowerCase().includes(needle),
-  )
+  /** From the node list: fly to the node and show its popup. */
+  const pickNode: NodePick = (key) => {
+    setListOpen(false)
+    const m = map.current
+    if (!m) return
+    if (key === 'self') {
+      if (!self || !hasLocation(self.lat, self.lon)) return
+      m.flyTo({ center: [self.lon, self.lat], zoom: Math.max(m.getZoom(), 12), duration: 800 })
+      showSelfPopup(m)
+    } else if (useUi.getState().detailKey === key) {
+      // Already the focused node, so the focus effect won't run again: fly there directly.
+      const c = contacts[key]
+      const head = tracks[key]?.at(-1)
+      const at: [number, number] | null = head ? [head.lon, head.lat] : c && hasLocation(c.lat, c.lon) ? [c.lon, c.lat] : null
+      if (!at) return
+      m.flyTo({ center: at, zoom: Math.max(m.getZoom(), 11), duration: 800 })
+      showPopup(m, key, at)
+    } else {
+      useUi.getState().set({ detailKey: key })
+    }
+  }
   const panels = [
     route && (
       <RoutePanel key="route" onFocus={(lat, lon) => map.current?.flyTo({ center: [lon, lat], zoom: Math.max(map.current.getZoom(), 12), duration: 600 })} />
@@ -1155,79 +1183,19 @@ export function MapView() {
 
   return (
     <div className="relative flex h-full">
-      <div
-        className={cn(
-          'flex w-[260px] shrink-0 flex-col border-r',
-          mobile && (listOpen ? 'absolute inset-0 z-30 w-full border-r-0 bg-background' : 'hidden'),
-        )}
-      >
-        <div className="flex h-14 items-center border-b px-4">
-          <h1 className="text-base font-semibold">Map</h1>
-          <span className="ml-auto text-xs text-muted-foreground">{located.length} with location</span>
-          {mobile && (
-            <Button size="icon" variant="ghost" className="-mr-2 ml-2 size-10" onClick={() => setListOpen(false)} aria-label="Close node list">
-              <X className="size-4" />
-            </Button>
-          )}
-        </div>
-        <div className="relative p-3">
-          <Search className="pointer-events-none absolute top-1/2 left-5.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a node" className="h-8 pl-8" />
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          {self && hasLocation(self.lat, self.lon) && (
-            <button
-              onClick={() => {
-                setListOpen(false)
-                map.current?.flyTo({ center: [self.lon, self.lat], zoom: 12, duration: 800 })
-              }}
-              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60 pointer-coarse:py-3"
-            >
-              <Crosshair className="size-4 text-primary" />
-              <span className="truncate font-medium">{self.name} (you)</span>
-            </button>
-          )}
-          {filtered.map((c) => {
-            const key = toHex(c.publicKey)
-            return (
-              <button
-                key={key}
-                onClick={() => {
-                  setListOpen(false)
-                  useUi.getState().set({ detailKey: key })
-                }}
-                className={cn('flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm hover:bg-accent/60 pointer-coarse:py-3', focusKey === key && 'bg-accent')}
-              >
-                <NodeIcon type={c.type} className="text-muted-foreground" />
-                <span className="truncate">{displayName(key, c.name, notes)}</span>
-                {key in trackedNodes && <Footprints className="size-3.5 shrink-0 text-muted-foreground" role="img" aria-label="Tracked" />}
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(lastHeard[key] ?? c.lastAdvert * 1000)}</span>
-              </button>
-            )
-          })}
-          {located.length === 0 && (
-            <p className="p-4 text-sm text-muted-foreground">No contacts have shared a location yet. Nodes appear here once their adverts include one.</p>
-          )}
-        </div>
-        <div className="space-y-1 border-t p-3 text-xs text-muted-foreground">
-          <Legend color="var(--primary)" label="Companion" />
-          <Legend color="var(--success)" label="Repeater" />
-          <Legend color="var(--mention)" label="Room server" />
-          <Legend color="var(--warning)" label="Sensor" />
-          <p className="pt-1">
-            {mobile ? 'Press and hold' : 'Right-click'} the map to set your location, estimate coverage or draw a link profile.
-          </p>
-        </div>
-      </div>
+      <h1 className="sr-only">Map</h1>
+      {mobile && listOpen && <NodeSheet located={located} onPick={pickNode} onClose={() => setListOpen(false)} />}
       <div className="relative min-w-0 flex-1">
         <div ref={container} className="size-full" />
         {/* Kept clear of the zoom buttons on the right. */}
         <div ref={controls} className="absolute top-3 left-3 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
           <div className="flex flex-wrap gap-2">
-            {mobile && (
+            {mobile ? (
               <Button size="sm" variant="outline" className="h-8 bg-card" onClick={() => setListOpen(true)} aria-label="Node list">
                 <List className="size-4" />
               </Button>
+            ) : (
+              <NodeFinder located={located} onPick={pickNode} />
             )}
             <Button size="sm" variant="outline" className="h-8 bg-card" onClick={estimateOwn} title="Estimate the coverage of this radio">
               <Radar className="size-4" />
@@ -1309,6 +1277,7 @@ export function MapView() {
         )}
       </div>
       {turnSlot && map.current && createPortal(<TurnButtons map={map.current} />, turnSlot)}
+      {legendSlot && createPortal(<Legend className="rounded-md border bg-card px-2.5 py-1.5 text-xs text-muted-foreground" />, legendSlot)}
       {docked && (
         <aside
           ref={sheet}
@@ -1336,16 +1305,5 @@ function MenuItem({ children, onClick, disabled }: { children: React.ReactNode; 
     <button className="block w-full px-3 py-2 text-left hover:bg-accent disabled:opacity-50" disabled={disabled} onClick={onClick}>
       {children}
     </button>
-  )
-}
-
-function Legend({ color, label }: { color: string; label: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <svg width="10" height="10" aria-hidden>
-        <circle cx="5" cy="5" r="4.5" fill={color} />
-      </svg>
-      {label}
-    </div>
   )
 }

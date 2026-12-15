@@ -55,7 +55,7 @@ export function SettingsView() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Settings" subtitle={online ? 'Radio settings are saved on the device' : 'Connect a radio to change its settings'} />
-      <div className="flex gap-5 overflow-x-auto border-b px-4 pt-3 text-sm pointer-coarse:[scrollbar-width:none] md:px-6" role="tablist">
+      <div className="tab-rule flex gap-5 overflow-x-auto px-4 pt-3 text-sm pointer-coarse:[scrollbar-width:none] md:px-6" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -64,7 +64,7 @@ export function SettingsView() {
             disabled={t.needsRadio && !online}
             onClick={() => setTab(t.id)}
             className={cn(
-              '-mb-px shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
+              'shrink-0 border-b-2 pb-2 whitespace-nowrap transition-colors duration-150 disabled:opacity-40',
               current === t.id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >

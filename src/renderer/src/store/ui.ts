@@ -10,6 +10,8 @@ interface UiState {
   /** Contact whose detail panel is open. */
   detailKey: string | null
   connectOpen: boolean
+  /** The quick switcher (Ctrl+K). */
+  switcherOpen: boolean
   /** Settings tab to show next time Settings opens. */
   settingsTab: 'device' | 'radio' | 'contacts' | 'advanced' | 'app' | null
   /** The message the composer is replying to, in a channel or room. */
@@ -23,6 +25,7 @@ export const useUi = create<UiState>()((set) => ({
   activeConv: null,
   detailKey: null,
   connectOpen: false,
+  switcherOpen: false,
   settingsTab: null,
   replyTo: null,
   set: (patch) => set(patch),

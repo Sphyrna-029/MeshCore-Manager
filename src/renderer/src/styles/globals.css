@@ -160,6 +160,12 @@
   }
 }
 
+/* A tab row's bottom rule, drawn inside the row so the active tab's underline can cover it without overflowing.
+   A border plus -1px margins would overflow a row that scrolls sideways and give it a stray vertical scrollbar. */
+@utility tab-rule {
+  box-shadow: inset 0 -1px 0 var(--color-border);
+}
+
 /* Thin scrollbars that match the surface instead of the OS default. In the base layer so a
    utility can still hide one. */
 @layer base {

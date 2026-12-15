@@ -5,6 +5,7 @@ import { useUi } from '@/store/ui'
 import { useMesh } from '@/store/mesh'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { SWITCHER_KEYS } from '@/components/NavRail'
 
 export function ChatsView() {
   const active = useUi((s) => s.activeConv)
@@ -34,7 +35,9 @@ export function ChatsView() {
         {active ? (
           <ChatPane key={active} convKey={active} />
         ) : (
-          <EmptyState title="Pick a conversation">Choose a chat or channel on the left, or start a new one.</EmptyState>
+          <EmptyState title="Pick a conversation">
+            Choose a chat or channel on the left, or start a new one. Press {SWITCHER_KEYS} to find any chat or contact.
+          </EmptyState>
         )}
       </div>
     </div>
