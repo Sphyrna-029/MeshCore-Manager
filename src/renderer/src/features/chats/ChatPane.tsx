@@ -31,6 +31,7 @@ import { hopLabel } from '@/lib/meshcore/path'
 import { errorText, markRead, refreshChannels, requireClient } from '@/lib/session'
 import { logoutFrom, roleName } from '@/lib/remote'
 import { useMesh } from '@/store/mesh'
+import { isNameless } from '@/store/notes'
 import { useUi } from '@/store/ui'
 import { blockId, type BlockedNode } from '@/lib/blocks'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
@@ -281,6 +282,8 @@ export function ChatPane({ convKey }: { convKey: string }) {
               !prev ||
               prev.direction !== m.direction ||
               prev.senderName !== m.senderName ||
+              // Nameless senders can't be told apart, so their messages are never run together as one person's.
+              (isGroup && m.direction === 'in' && isNameless(m.senderName)) ||
               m.receivedAt - prev.receivedAt > GROUP_GAP_MS
             return (
               <Fragment key={m.id}>

@@ -61,11 +61,13 @@ export function parseGroupText(plain: Uint8Array): GroupText {
   return { timestamp, txtType: flags >> 2, sender, text }
 }
 
-/** Channel text is "<sender>: <message>". */
+/** Channel text is "<sender>: <message>". A node with no name sends ": <message>"; its sender comes back empty. */
 export function splitSender(full: string): { sender: string; text: string } {
   const i = full.indexOf(': ')
-  if (i <= 0 || i > 32) return { sender: '', text: full }
-  return { sender: full.slice(0, i), text: full.slice(i + 2) }
+  if (i < 0 || i > 32) return { sender: '', text: full }
+  const sender = full.slice(0, i)
+  // A name with nothing visible in it (spaces, zero-width characters) is no name.
+  return { sender: /[^\s\p{Cf}]/u.test(sender) ? sender : '', text: full.slice(i + 2) }
 }
 
 export const PUBLIC_SECRET = fromHex('8b3387e9c5cdea6ac9e5edbaa115cd72')

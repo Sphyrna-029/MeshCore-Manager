@@ -15,7 +15,7 @@ import { addMessage, db, fnv1a, touchConversation, type CachedContact, type Hear
 import { useMesh, type RxLogItem } from '@/store/mesh'
 import { useSettings, type LastConnection } from '@/store/settings'
 import { useUi } from '@/store/ui'
-import { displayName, senderName as shownSender } from '@/store/notes'
+import { displayName, senderName as shownSender, UNKNOWN_SENDER } from '@/store/notes'
 import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 
 // ---------------------------------------------------------------------------
@@ -473,8 +473,9 @@ async function onChannelMessage(msg: ChannelMessage) {
   if (!ch) return
   const convKey = channelConv(ch.secret)
   const { sender, text } = splitSender(msg.text)
-  // Channel messages carry only the sender's name, so that is what a block matches.
-  if (sender && isBlockedSender(sender)) return
+  const name = sender || UNKNOWN_SENDER
+  // Channel messages carry only the sender's name, so that is what a block matches. Blocking "Unknown" blocks nameless senders.
+  if (isBlockedSender(name)) return
   const selfName = state().selfInfo?.name ?? ''
   const mentionsMe = !!selfName && text.includes(`@[${selfName}]`)
   const match = `${convKey}|${msg.senderTimestamp}|${text}|${sender}`
@@ -484,7 +485,7 @@ async function onChannelMessage(msg: ChannelMessage) {
     convKey,
     direction: 'in',
     text,
-    senderName: sender || 'Unknown',
+    senderName: name,
     senderTimestamp: msg.senderTimestamp,
     receivedAt: Date.now(),
     snr: msg.snr,
@@ -497,8 +498,8 @@ async function onChannelMessage(msg: ChannelMessage) {
   const id = await addMessage(stored)
   if (id === null) return
   if (heard) heard.messageId = id
-  await bumpConversation(convKey, ch.name, `${sender}: ${text}`, true, mentionsMe)
-  notify(ch.name, `${shownSender(sender)}: ${text}`, convKey, mentionsMe ? 'mention' : 'channel')
+  await bumpConversation(convKey, ch.name, `${name}: ${text}`, true, mentionsMe)
+  notify(ch.name, `${shownSender(name)}: ${text}`, convKey, mentionsMe ? 'mention' : 'channel')
 }
 
 async function bumpConversation(convKey: string, title: string, preview: string, incoming: boolean, mention: boolean) {

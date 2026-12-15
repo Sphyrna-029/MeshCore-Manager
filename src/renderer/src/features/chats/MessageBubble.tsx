@@ -17,7 +17,7 @@ import { hopLabel } from '@/lib/meshcore/path'
 import { resend, errorText } from '@/lib/session'
 import { messageHasRoute, messageRoute, showRoute } from '@/store/route'
 import { useSettings } from '@/store/settings'
-import { useSenderName } from '@/store/notes'
+import { isNameless, UNKNOWN_SENDER, useSenderName } from '@/store/notes'
 import { blockAuthor, blockSender } from '@/store/blocks'
 import { useUi } from '@/store/ui'
 import { cn } from '@/lib/utils'
@@ -101,7 +101,9 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
   const out = m.direction === 'out'
   const sender = useSenderName(isGroup && !out ? m.senderName : undefined)
   const quoted = useSenderName(m.replyTo?.sender)
-  const canReply = isGroup && !out && !!m.senderName
+  // A reply mentions the sender by name, which a nameless sender doesn't have. Blocking "Unknown" blocks all of them.
+  const canReply = isGroup && !out && !isNameless(m.senderName)
+  const canBlock = isGroup && !out && !!m.senderName
   const media = extractMedia(m.text)
   const mediaOnly = isMediaOnly(m.text)
 
@@ -142,7 +144,7 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
             className="mb-0.5 px-1 text-xs font-medium text-muted-foreground"
             title={sender !== m.senderName ? `Your nickname for ${m.senderName}` : undefined}
           >
-            {sender}
+            {sender || UNKNOWN_SENDER}
           </span>
         )}
         <div className="flex max-w-full items-center gap-1">
@@ -184,7 +186,7 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
               <ContextMenuItem variant="destructive" onClick={() => void db.messages.delete(m.id!)}>
                 Delete
               </ContextMenuItem>
-              {canReply && (
+              {canBlock && (
                 <ContextMenuItem variant="destructive" onClick={block}>
                   Block {sender}
                 </ContextMenuItem>

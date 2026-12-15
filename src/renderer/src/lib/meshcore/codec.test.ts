@@ -3,7 +3,7 @@ import { Writer, fromHex, toHex, utf8 } from './bytes'
 import { decodeFrame, encode } from './codec'
 import { Push, Resp } from './constants'
 import { StreamFramer } from './transports/transport'
-import { channelHash, decryptGroupPayload, hashtagChannelSecret, parseGroupText, PUBLIC_SECRET } from './crypto'
+import { channelHash, decryptGroupPayload, hashtagChannelSecret, parseGroupText, PUBLIC_SECRET, splitSender } from './crypto'
 import { ecb } from '@noble/ciphers/aes.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -165,6 +165,15 @@ describe('channels', () => {
     expect(g).toMatchObject({ timestamp: 1700000000, sender: 'Alice', text: 'hello mesh' })
     expect(decryptGroupPayload(secret, Uint8Array.of(mac[0] ^ 1, mac[1], ...cipher))).toBeNull()
     expect(channelHash(secret)).toBe(sha256(secret)[0])
+  })
+
+  it('splits the sender from channel text, and drops a name with nothing visible in it', () => {
+    expect(splitSender('Alice: hello: there')).toEqual({ sender: 'Alice', text: 'hello: there' })
+    expect(splitSender('no sender here')).toEqual({ sender: '', text: 'no sender here' })
+    expect(splitSender(': from a node with no name')).toEqual({ sender: '', text: 'from a node with no name' })
+    expect(splitSender('  : spaces only')).toEqual({ sender: '', text: 'spaces only' })
+    expect(splitSender('\u200b: zero-width name')).toEqual({ sender: '', text: 'zero-width name' })
+    expect(splitSender(`${'x'.repeat(40)}: too long to be a name`).sender).toBe('')
   })
 })
 

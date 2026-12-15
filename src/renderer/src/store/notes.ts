@@ -59,6 +59,12 @@ function nicknamesBySender(contacts: Record<string, Contact>, notes: Record<stri
   return map
 }
 
+/** Stored and shown as the sender of a channel message that carries no name. */
+export const UNKNOWN_SENDER = 'Unknown'
+
+/** Senders without a name can't be told apart: two nameless messages may come from different nodes. */
+export const isNameless = (name: string | undefined) => !name || name === UNKNOWN_SENDER
+
 export function senderName(name: string): string {
   return nicknamesBySender(useMesh.getState().contacts, useNotes.getState().notes).get(name) ?? name
 }
