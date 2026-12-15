@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, ImageSource, RasterDEMSourceSpecification, SkySpecification, StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
@@ -41,6 +42,7 @@ import { selectChatMessage, setChatMap, useChatMap } from '@/store/chatMap'
 import { ChatMapButton, ChatMapPanel, bubbleText } from './ChatMapPanel'
 import { createChatBubbles } from './chatBubbles'
 import { useChatMapData } from './useChatMapData'
+import { ControlSlot, TurnButtons } from './TurnButtons'
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -518,6 +520,20 @@ export function MapView() {
     if (!l || !ready) return
     l.coverage.set(shadow3d ? shadow : null)
   }, [shadow, shadow3d, view3d, ready])
+
+  // Rotate buttons under the zoom buttons while the 3D view is on.
+  const [turnSlot, setTurnSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const m = map.current
+    if (!m || !view3d) return
+    const slot = new ControlSlot()
+    m.addControl(slot, 'top-right')
+    setTurnSlot(slot.el)
+    return () => {
+      m.removeControl(slot)
+      setTurnSlot(null)
+    }
+  }, [view3d])
 
   // Turning the 3D view on/off: terrain and sky, then the camera.
   const shown3d = useRef(view3d)
@@ -1292,6 +1308,7 @@ export function MapView() {
           </Button>
         )}
       </div>
+      {turnSlot && map.current && createPortal(<TurnButtons map={map.current} />, turnSlot)}
       {docked && (
         <aside
           ref={sheet}
