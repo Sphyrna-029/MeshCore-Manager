@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AdvType, ContactFlag, OUT_PATH_UNKNOWN } from './meshcore/constants'
 import type { Contact } from './meshcore/types'
-import { cleanupCandidates, lastHeardAt, type CleanupRules } from './cleanup'
+import { cleanupCandidates, HOUR_MS, lastHeardAt, type CleanupRules } from './cleanup'
 
 const NOW = Date.UTC(2026, 11, 13)
 const DAY = 86_400_000
@@ -31,7 +31,7 @@ const contacts: Record<string, Contact> = {
   friend: contact('Friend', AdvType.Chat, 60),
   noted: contact('Noted', AdvType.Room, 60),
 }
-const rules: CleanupRules = { notHeardDays: 30, types: ALL_TYPES, distance: 'any', keepMessaged: true, keepNoted: true }
+const rules: CleanupRules = { notHeardMs: 30 * DAY, types: ALL_TYPES, distance: 'any', keepMessaged: true, keepNoted: true }
 const keep = { messaged: new Set(['friend']), noted: new Set(['noted']) }
 const names = (r: CleanupRules, heard: Record<string, number> = {}) =>
   cleanupCandidates(contacts, heard, r, keep, NOW).map((c) => c.contact.name)
@@ -60,6 +60,12 @@ describe('contact cleanup', () => {
   })
 
   it('ignores when contacts were heard if no time is chosen', () => {
-    expect(names({ ...rules, notHeardDays: null })).toEqual(['Never', 'Ancient', 'Old', 'Recent'])
+    expect(names({ ...rules, notHeardMs: null })).toEqual(['Never', 'Ancient', 'Old', 'Recent'])
+  })
+
+  it('works to the hour', () => {
+    const heard = { recent: NOW - 5 * HOUR_MS }
+    expect(names({ ...rules, notHeardMs: 6 * HOUR_MS }, heard)).toEqual(['Never', 'Ancient', 'Old'])
+    expect(names({ ...rules, notHeardMs: 4 * HOUR_MS }, heard)).toEqual(['Never', 'Ancient', 'Old', 'Recent'])
   })
 })

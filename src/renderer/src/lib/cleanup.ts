@@ -6,8 +6,8 @@ import type { Contact } from './meshcore/types'
 export type Distance = 'any' | 'flood' | '2' | '3'
 
 export interface CleanupRules {
-  /** Only contacts not heard for this many days; null to ignore when they were heard. */
-  notHeardDays: number | null
+  /** Only contacts not heard for at least this long, in ms; null to ignore when they were heard. */
+  notHeardMs: number | null
   /** Advert types to include. */
   types: number[]
   /** 'flood': no stored route; '2' / '3': a stored route at least that many hops long. */
@@ -30,7 +30,8 @@ export interface Keep {
   noted: Set<string>
 }
 
-const DAY_MS = 86_400_000
+export const HOUR_MS = 3_600_000
+export const DAY_MS = 24 * HOUR_MS
 
 /**
  * The later of when this app last heard the contact and the time in its last advert, which comes from the contact's own
@@ -54,7 +55,7 @@ export function cleanupCandidates(
   keep: Keep,
   now: number,
 ): Candidate[] {
-  const cutoff = rules.notHeardDays === null ? null : now - rules.notHeardDays * DAY_MS
+  const cutoff = rules.notHeardMs === null ? null : now - rules.notHeardMs
   const out: Candidate[] = []
   for (const [key, c] of Object.entries(contacts)) {
     if (c.flags & ContactFlag.Favourite) continue

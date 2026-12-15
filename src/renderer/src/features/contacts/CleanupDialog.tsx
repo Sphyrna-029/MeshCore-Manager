@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -21,7 +22,7 @@ import {
 import { db } from '@/lib/db'
 import { AdvType, AdvTypeName } from '@/lib/meshcore/constants'
 import { hopLabel } from '@/lib/meshcore/path'
-import { cleanupCandidates, type CleanupRules, type Distance } from '@/lib/cleanup'
+import { cleanupCandidates, DAY_MS, HOUR_MS, type CleanupRules, type Distance } from '@/lib/cleanup'
 import { relativeTime } from '@/lib/format'
 import { errorText, removeContacts } from '@/lib/session'
 import { useMesh } from '@/store/mesh'
@@ -35,13 +36,41 @@ const TYPES = [
   [AdvType.Sensor, 'Sensors'],
 ] as const
 
-const HEARD: Array<[string, string]> = [
-  ['any', 'Any time'],
-  ['7', 'More than 7 days ago'],
-  ['30', 'More than 30 days ago'],
-  ['90', 'More than 90 days ago'],
-  ['365', 'More than a year ago'],
+/** Last-heard presets: id, label, and how long ago in ms (null for any time). "custom" takes a number and a unit. */
+const HEARD: Array<[string, string, number | null]> = [
+  ['any', 'Any time', null],
+  ['6h', 'More than 6 hours ago', 6 * HOUR_MS],
+  ['12h', 'More than 12 hours ago', 12 * HOUR_MS],
+  ['1d', 'More than a day ago', DAY_MS],
+  ['3d', 'More than 3 days ago', 3 * DAY_MS],
+  ['7d', 'More than a week ago', 7 * DAY_MS],
+  ['14d', 'More than 2 weeks ago', 14 * DAY_MS],
+  ['30d', 'More than 30 days ago', 30 * DAY_MS],
+  ['60d', 'More than 60 days ago', 60 * DAY_MS],
+  ['90d', 'More than 90 days ago', 90 * DAY_MS],
+  ['180d', 'More than 6 months ago', 180 * DAY_MS],
+  ['365d', 'More than a year ago', 365 * DAY_MS],
+  ['custom', 'Custom', null],
 ]
+const DEFAULT_HEARD = '30d'
+
+type Unit = 'hours' | 'days' | 'weeks' | 'months'
+const UNITS: Array<[Unit, string, string, number]> = [
+  ['hours', 'hour', 'hours', HOUR_MS],
+  ['days', 'day', 'days', DAY_MS],
+  ['weeks', 'week', 'weeks', 7 * DAY_MS],
+  ['months', 'month', 'months', 30 * DAY_MS],
+]
+const DEFAULT_CUSTOM = { amount: '30', unit: 'days' as Unit }
+
+/** A whole number from 1 to 999, or null. */
+const parseAmount = (s: string) => (/^\d{1,3}$/.test(s.trim()) && Number(s) >= 1 ? Number(s) : null)
+
+/** A custom amount and unit that says the same as a preset, so switching to Custom doesn't change the list. */
+function customFrom(ms: number | null): { amount: string; unit: Unit } {
+  if (ms === null) return DEFAULT_CUSTOM
+  return ms % DAY_MS === 0 ? { amount: String(ms / DAY_MS), unit: 'days' } : { amount: String(ms / HOUR_MS), unit: 'hours' }
+}
 
 const ROUTE: Array<[Distance, string]> = [
   ['any', 'Any route'],
@@ -50,8 +79,7 @@ const ROUTE: Array<[Distance, string]> = [
   ['3', '3 or more hops'],
 ]
 
-const DEFAULT_RULES: CleanupRules = {
-  notHeardDays: 30,
+const DEFAULT_RULES: Omit<CleanupRules, 'notHeardMs'> = {
   types: TYPES.map(([t]) => t),
   distance: 'any',
   keepMessaged: true,
@@ -67,7 +95,10 @@ export function CleanupDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const notes = useNotes((s) => s.notes)
   const convs = useLiveQuery(() => (deviceKey ? db.conversations.where('deviceKey').equals(deviceKey).toArray() : []), [deviceKey])
 
-  const [rules, setRules] = useState<CleanupRules>(DEFAULT_RULES)
+  const [rules, setRules] = useState(DEFAULT_RULES)
+  const [heard, setHeard] = useState(DEFAULT_HEARD)
+  const [custom, setCustom] = useState(DEFAULT_CUSTOM)
+  const amountRef = useRef<HTMLInputElement>(null)
   /** Matches you unticked. */
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [confirm, setConfirm] = useState(false)
@@ -81,17 +112,27 @@ export function CleanupDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     }),
     [convs, notes],
   )
-  const matches = useMemo(() => cleanupCandidates(contacts, lastHeard, rules, keep, Date.now()), [contacts, lastHeard, rules, keep])
+  const amount = parseAmount(custom.amount)
+  const unitMs = UNITS.find(([u]) => u === custom.unit)![3]
+  const presetMs = HEARD.find(([id]) => id === heard)?.[2] ?? null
+  const badAmount = heard === 'custom' && amount === null
+  const notHeardMs = heard === 'custom' ? (amount ?? 0) * unitMs : presetMs
+  const matches = useMemo(
+    () => (badAmount ? [] : cleanupCandidates(contacts, lastHeard, { ...rules, notHeardMs }, keep, Date.now())),
+    [contacts, lastHeard, rules, notHeardMs, badAmount, keep],
+  )
   const selected = matches.filter((c) => !skipped.has(c.key))
   const count = Object.keys(contacts).length
   const running = progress !== null
-  const set = (patch: Partial<CleanupRules>) => setRules((r) => ({ ...r, ...patch }))
+  const set = (patch: Partial<typeof DEFAULT_RULES>) => setRules((r) => ({ ...r, ...patch }))
   const plural = (n: number) => `${n} ${n === 1 ? 'contact' : 'contacts'}`
 
   function close(next: boolean) {
     if (running) return
     if (!next) {
       setRules(DEFAULT_RULES)
+      setHeard(DEFAULT_HEARD)
+      setCustom(DEFAULT_CUSTOM)
       setSkipped(new Set())
     }
     onOpenChange(next)
@@ -128,14 +169,26 @@ export function CleanupDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         {maxContacts ? <StorageMeter used={count} removing={selected.length} max={maxContacts} /> : null}
 
         <fieldset disabled={running} className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="cleanup-heard">Last heard</Label>
-              <Select value={rules.notHeardDays === null ? 'any' : String(rules.notHeardDays)} onValueChange={(v) => set({ notHeardDays: v === 'any' ? null : Number(v) })}>
+              <Select
+                value={heard}
+                onValueChange={(v) => {
+                  if (v === 'custom') setCustom(customFrom(presetMs))
+                  setHeard(v)
+                }}
+              >
                 <SelectTrigger id="cleanup-heard" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent
+                  onCloseAutoFocus={(e) => {
+                    if (heard !== 'custom') return
+                    e.preventDefault()
+                    amountRef.current?.select()
+                  }}
+                >
                   {HEARD.map(([v, label]) => (
                     <SelectItem key={v} value={v}>
                       {label}
@@ -143,6 +196,34 @@ export function CleanupDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   ))}
                 </SelectContent>
               </Select>
+              {heard === 'custom' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">More than</span>
+                  <Input
+                    ref={amountRef}
+                    aria-label="How many"
+                    aria-invalid={badAmount || undefined}
+                    inputMode="numeric"
+                    maxLength={3}
+                    className="w-16 tabular-nums"
+                    value={custom.amount}
+                    onChange={(e) => setCustom((c) => ({ ...c, amount: e.target.value }))}
+                  />
+                  <Select value={custom.unit} onValueChange={(v) => setCustom((c) => ({ ...c, unit: v as Unit }))}>
+                    <SelectTrigger aria-label="Unit" className="min-w-0 flex-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {UNITS.map(([u, one, many]) => (
+                        <SelectItem key={u} value={u}>
+                          {amount === 1 ? one : many}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span className="text-sm text-muted-foreground">ago</span>
+                </div>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="cleanup-route">Route</Label>
@@ -184,7 +265,14 @@ export function CleanupDialog({ open, onOpenChange }: { open: boolean; onOpenCha
           </div>
         </fieldset>
 
-        <MatchList matches={matches} skipped={skipped} setSkipped={setSkipped} disabled={running} notes={notes} />
+        <MatchList
+          matches={matches}
+          skipped={skipped}
+          setSkipped={setSkipped}
+          disabled={running}
+          notes={notes}
+          empty={badAmount ? 'Enter how long ago as a whole number, from 1 to 999.' : undefined}
+        />
 
         <DialogFooter className="items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
@@ -268,12 +356,15 @@ function MatchList({
   setSkipped,
   disabled,
   notes,
+  empty = 'Nothing matches. Loosen the rules above to see more.',
 }: {
   matches: ReturnType<typeof cleanupCandidates>
   skipped: Set<string>
   setSkipped: (s: Set<string>) => void
   disabled: boolean
   notes: ReturnType<typeof useNotes.getState>['notes']
+  /** Shown when nothing matches. */
+  empty?: string
 }) {
   const ticked = matches.filter((c) => !skipped.has(c.key)).length
   const all = ticked === matches.length
@@ -284,7 +375,7 @@ function MatchList({
     setSkipped(next)
   }
   if (matches.length === 0) {
-    return <p className="rounded-md border px-3 py-6 text-center text-sm text-muted-foreground">Nothing matches. Loosen the rules above to see more.</p>
+    return <p className="rounded-md border px-3 py-6 text-center text-sm text-muted-foreground">{empty}</p>
   }
   return (
     <div className="space-y-1.5">
