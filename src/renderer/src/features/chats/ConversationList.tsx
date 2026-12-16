@@ -166,27 +166,30 @@ export function ConversationList() {
                 active === r.convKey ? 'bg-accent' : 'hover:bg-accent/60',
               )}
             >
-              <Avatar name={r.title} seed={r.seed} type={r.type} size={36} />
+              <span className="relative shrink-0">
+                <Avatar name={r.title} seed={r.seed} type={r.type} size={36} />
+                {r.unread > 0 && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'absolute -top-1.5 -right-1.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium ring-2 ring-background',
+                      r.muted ? 'bg-muted text-muted-foreground' : 'bg-primary text-primary-foreground',
+                    )}
+                  >
+                    {r.unread > 99 ? '99+' : r.unread}
+                  </span>
+                )}
+              </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <span className={cn('truncate text-sm', r.unread ? 'font-semibold' : 'font-medium')}>{r.title}</span>
+                  {r.unread > 0 && <span className="sr-only">{r.unread} unread</span>}
                   {r.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}
                   <span className="ml-auto shrink-0 text-xs text-muted-foreground">{r.at ? timeLabel(r.at, use24h) : ''}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="truncate text-xs text-muted-foreground">{r.preview ?? (r.type === 'channel' ? 'No messages yet' : r.type === AdvType.Room ? 'No posts yet' : '')}</span>
                   {r.mentions > 0 && <AtSign className="ml-auto size-3.5 shrink-0 text-mention" aria-label="Mentioned" />}
-                  {r.unread > 0 && (
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-md px-1.5 text-xs font-medium',
-                        r.mentions === 0 && 'ml-auto',
-                        r.muted ? 'bg-muted text-muted-foreground' : 'bg-primary text-primary-foreground',
-                      )}
-                    >
-                      {r.unread}
-                    </span>
-                  )}
                 </div>
               </div>
             </button>
