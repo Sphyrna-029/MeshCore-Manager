@@ -188,7 +188,8 @@ const KINDS = [
   ['var(--warning)', 'Sensor'],
 ] as const
 
-export function Legend({ className }: { className?: string }) {
+/** `heard`: also explain the hollow markers of nodes heard but not added. */
+export function Legend({ className, heard = false }: { className?: string; heard?: boolean }) {
   return (
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', className)}>
       {KINDS.map(([color, label]) => (
@@ -199,6 +200,14 @@ export function Legend({ className }: { className?: string }) {
           {label}
         </span>
       ))}
+      {heard && (
+        <span className="flex items-center gap-1.5">
+          <svg width="8" height="8" aria-hidden>
+            <circle cx="4" cy="4" r="3.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+          Not added
+        </span>
+      )}
     </div>
   )
 }

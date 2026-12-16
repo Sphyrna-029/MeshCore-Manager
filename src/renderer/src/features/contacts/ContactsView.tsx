@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AdvType, AdvTypeName, ContactFlag } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { hopLabel, pathHashCount } from '@/lib/meshcore/path'
-import { errorText, refreshContacts, requireClient } from '@/lib/session'
+import { errorText, refreshContacts } from '@/lib/session'
 import type { Contact } from '@/lib/meshcore/types'
 import { hasLocation, relativeTime } from '@/lib/format'
 import { useMesh } from '@/store/mesh'
@@ -21,6 +21,7 @@ import { otherNames } from '@/lib/prefixes'
 import { cn } from '@/lib/utils'
 import { ContactDetail } from './ContactDetail'
 import { AddContactDialog } from './AddContactDialog'
+import { addHeardContact } from './importLinks'
 import { CleanupDialog } from './CleanupDialog'
 import { BlockedList } from './BlockedList'
 import { findBlockedKey } from '@/lib/blocks'
@@ -127,14 +128,9 @@ export function ContactsView() {
   }
 
   async function addDiscovered(key: string) {
-    const d = discovered[key]
-    if (!d) return
     try {
-      await requireClient().addOrUpdateContact(d.contact)
-      const { [key]: _gone, ...rest } = useMesh.getState().discovered
-      useMesh.getState().set({ discovered: rest })
-      await refreshContacts()
-      toast.success(`Added ${displayName(key, d.contact.name)}`)
+      const c = await addHeardContact(key)
+      toast.success(`Added ${displayName(key, c.name)}`)
     } catch (e) {
       toast.error('Could not add contact', { description: errorText(e) })
     }

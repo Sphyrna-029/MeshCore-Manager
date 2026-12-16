@@ -42,6 +42,7 @@ import { createChatBubbles } from './chatBubbles'
 import { useChatMapData } from './useChatMapData'
 import { ControlSlot, TurnButtons } from './TurnButtons'
 import { Legend, NodeFinder, NodeSheet, type NodePick } from './NodeFinder'
+import { addHeardContact } from '../contacts/importLinks'
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -324,6 +325,7 @@ export function MapView() {
   const [listOpen, setListOpen] = useState(false)
   const dark = useIsDark()
   const contacts = useMesh((s) => s.contacts)
+  const discovered = useMesh((s) => s.discovered)
   const self = useMesh((s) => s.selfInfo)
   const online = useMesh((s) => s.status === 'connected')
   const focusKey = useUi((s) => s.detailKey)
@@ -362,6 +364,11 @@ export function MapView() {
   const located = useMemo(
     () => Object.values(contacts).filter((c) => hasLocation(c.lat, c.lon)).sort((a, b) => a.name.localeCompare(b.name)),
     [contacts],
+  )
+  /** Heard advertising but not in contacts. Routes and traffic pass through these too, so they're drawn, hollow. */
+  const heardOnly = useMemo(
+    () => Object.values(discovered).map((d) => d.contact).filter((c) => hasLocation(c.lat, c.lon) && !contacts[toHex(c.publicKey)]),
+    [discovered, contacts],
   )
 
   // Create the map once.
@@ -459,14 +466,14 @@ export function MapView() {
     const estimating = sites.some((s) => s.result)
     ;(m.getSource('nodes') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
-      features: located.filter((c) => !tracks[toHex(c.publicKey)]?.length).map((c) => {
+      features: [...located.filter((c) => !tracks[toHex(c.publicKey)]?.length), ...heardOnly].map((c) => {
         const key = toHex(c.publicKey)
         const isSite = sites.some((s) => s.key === key)
         const reach = !estimating || isSite ? -1 : (linkTo(c.lat, c.lon, c.type, key)?.bars ?? 0)
         return {
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-          properties: { key, name: displayName(key, c.name, notes), type: c.type, reach },
+          properties: { key, name: displayName(key, c.name, notes), type: c.type, reach, heard: !contacts[key] },
         }
       }),
     })
@@ -477,7 +484,7 @@ export function MapView() {
           ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: [self.lon, self.lat] }, properties: { name: self.name } }]
           : [],
     })
-  }, [located, self, ready, sites, notes, tracks])
+  }, [located, heardOnly, contacts, self, ready, sites, notes, tracks])
 
   // Tracks of followed nodes.
   useEffect(() => {
@@ -852,9 +859,9 @@ export function MapView() {
       source: 'nodes',
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 4, 12, 7],
-        'circle-color': typeColor,
-        'circle-stroke-width': 1.5,
-        'circle-stroke-color': colors.bg,
+        'circle-color': ['case', ['get', 'heard'], colors.bg, typeColor],
+        'circle-stroke-width': ['case', ['get', 'heard'], 2, 1.5],
+        'circle-stroke-color': ['case', ['get', 'heard'], typeColor, colors.bg],
         'circle-opacity': dim,
         'circle-stroke-opacity': dim,
       },
@@ -1064,7 +1071,7 @@ export function MapView() {
 
   function showPopup(m: maplibregl.Map, key: string, at?: [number, number]) {
     const c = useMesh.getState().contacts[key]
-    if (!c) return
+    if (!c) return showHeardPopup(m, key)
     popup.current?.remove()
     const heard = useMesh.getState().lastHeard[key] ?? (c.lastAdvert ? c.lastAdvert * 1000 : 0)
     const links: Array<[string, () => void]> = []
@@ -1089,6 +1096,35 @@ export function MapView() {
     const el = popupShell(name, name !== c.name && c.name ? `${meta}. Advertises as ${c.name}` : meta, links, extra)
     popup.current = new maplibregl.Popup({ offset: 10, closeButton: false, maxWidth: '280px', focusAfterOpen: false })
       .setLngLat(at ?? [c.lon, c.lat])
+      .setDOMContent(el)
+      .addTo(m)
+  }
+
+  /** A node heard advertising that isn't in contacts. */
+  function showHeardPopup(m: maplibregl.Map, key: string) {
+    const { discovered, lastHeard, status } = useMesh.getState()
+    const d = discovered[key]
+    if (!d) return
+    const c = d.contact
+    popup.current?.remove()
+    const notes = useNotes.getState().notes
+    const name = displayName(key, c.name, notes) || `Node ${key.slice(0, 8)}`
+    const links: Array<[string, () => void]> = []
+    if (status === 'connected') {
+      links.push([
+        'Add contact',
+        () =>
+          void addHeardContact(key).then(
+            () => toast.success(`Added ${name}`),
+            (e) => toast.error('Could not add contact', { description: errorText(e) }),
+          ),
+      ])
+    }
+    links.push(...planningLinks({ key, lat: c.lat, lon: c.lon, name }))
+    const meta = `${AdvTypeName[c.type]}, heard ${relativeTime(lastHeard[key] ?? d.at)}`
+    const el = popupShell(name, meta, links, ['Heard advertising, not in your contacts.'])
+    popup.current = new maplibregl.Popup({ offset: 10, closeButton: false, maxWidth: '280px', focusAfterOpen: false })
+      .setLngLat([c.lon, c.lat])
       .setDOMContent(el)
       .addTo(m)
   }
@@ -1277,7 +1313,7 @@ export function MapView() {
         )}
       </div>
       {turnSlot && map.current && createPortal(<TurnButtons map={map.current} />, turnSlot)}
-      {legendSlot && createPortal(<Legend className="rounded-md border bg-card px-2.5 py-1.5 text-xs text-muted-foreground" />, legendSlot)}
+      {legendSlot && createPortal(<Legend heard={heardOnly.length > 0} className="rounded-md border bg-card px-2.5 py-1.5 text-xs text-muted-foreground" />, legendSlot)}
       {docked && (
         <aside
           ref={sheet}

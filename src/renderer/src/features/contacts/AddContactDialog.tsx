@@ -11,12 +11,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { readContactInput } from '@/lib/contactInput'
 import { toHex } from '@/lib/meshcore/bytes'
 import { AdvType, AdvTypeName } from '@/lib/meshcore/constants'
-import { errorText, refreshContacts, requireClient } from '@/lib/session'
+import { errorText } from '@/lib/session'
 import { useMesh } from '@/store/mesh'
 import { displayName } from '@/store/notes'
 import { useUi } from '@/store/ui'
 import { addChannel } from '../channels/ChannelDialog'
-import { addContactFromLink, importAdvert } from './importLinks'
+import { addContactFromLink, addHeardContact, importAdvert } from './importLinks'
 
 const TYPES = [AdvType.Chat, AdvType.Repeater, AdvType.Room, AdvType.Sensor]
 /** Contact names are stored in 32 bytes on the radio, with a terminating zero. */
@@ -82,10 +82,7 @@ export function AddContactDialog({ open, onOpenChange }: { open: boolean; onOpen
       }
       if (heard) {
         // Heard on the mesh: add it as heard, with its route and location.
-        await requireClient().addOrUpdateContact(heard)
-        const { [keyHex]: _gone, ...rest } = useMesh.getState().discovered
-        useMesh.getState().set({ discovered: rest })
-        await refreshContacts()
+        await addHeardContact(keyHex)
         done(keyHex, heard.name)
       } else if (input.kind === 'advert') {
         await importAdvert({ ...input, name: input.name || keyHex.slice(0, 8) })

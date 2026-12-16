@@ -24,6 +24,17 @@ export async function addContactFromLink(name: string, publicKey: Uint8Array, ty
   await refreshContacts()
 }
 
+/** Adds a node the radio heard advertising but didn't store, with the route and location it was heard with. */
+export async function addHeardContact(key: string) {
+  const d = useMesh.getState().discovered[key]
+  if (!d) throw new Error('That node is no longer in the heard list.')
+  await requireClient().addOrUpdateContact(d.contact)
+  const { [key]: _gone, ...rest } = useMesh.getState().discovered
+  useMesh.getState().set({ discovered: rest })
+  await refreshContacts()
+  return d.contact
+}
+
 /**
  * Import a signed advert, as "Copy signed advert" exports it. The radio treats an imported advert like one it heard, so
  * with auto-add off it would only list the node as discovered. Storing the contact first makes the import update it
