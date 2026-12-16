@@ -2,7 +2,8 @@
  * Routes through the mesh, for drawing on the map: a contact's stored path, a trace, or the paths a message was heard
  * along. Packets name each hop by a short prefix of the repeater's public key, so a prefix can match several
  * repeaters, or none you know of. Ambiguous hops are settled by picking the combination that makes the shortest route,
- * and are marked as uncertain.
+ * and are marked as uncertain. A known node too far from the rest of the route to have relayed it is taken for an
+ * unknown one that shares its prefix, and left unplaced rather than drawn as an unlikely long link.
  */
 import { AdvType } from './meshcore/constants'
 
@@ -26,6 +27,11 @@ export interface RouteStop {
   hash?: string
   /** Hops only: how many known nodes share the prefix. */
   matches: number
+  /**
+   * Known nodes match, but every one is out of reach of the rest of the route, so the stop isn't placed. For a sender
+   * known only by name or a one-byte hash, its location is dropped.
+   */
+  outOfRange?: boolean
   /** SNR (dB) this stop heard the previous one at, when known. */
   snr?: number
 }
@@ -85,48 +91,110 @@ export function matchHop(hash: string, nodes: RouteNode[]): RouteNode[] {
   return repeaters.length ? repeaters : all
 }
 
-/** One stop before resolving: a fixed end, or a hop prefix. */
-export type StopDraft = { node: RouteNode | null; snr?: number } | { hash: string; snr?: number }
+/**
+ * One stop before resolving: a fixed end, or a hop prefix. `guess` marks an end matched only by name or by a one-byte
+ * hash, which may be a different node.
+ */
+export type StopDraft = { node: RouteNode | null; snr?: number; guess?: boolean } | { hash: string; snr?: number }
 
-/** Resolves hop prefixes to nodes, choosing among ambiguous matches the combination that makes the shortest route. */
-export function resolvePath(label: string, drafts: StopDraft[], nodes: RouteNode[]): RoutePath {
-  const matches = drafts.map((d) => ('hash' in d ? matchHop(d.hash, nodes) : [d.node]))
-  const options = matches.map((m) => {
-    const placed = m.filter(isPlaced)
-    return placed.length ? placed : [m[0] ?? null]
-  })
+/**
+ * The longest link a hop is drawn on. A matched node further than this from the route's other stops (this much per hop
+ * between them) is taken for an unknown repeater with the same prefix. Hilltop links can come near it; most are far
+ * shorter.
+ */
+export const MAX_LINK_KM = 100
+/** What leaving a matched stop unplaced costs, in km of route: a match is kept unless it bends the route further. */
+const UNPLACED_KM = MAX_LINK_KM
+/** Added to a leg beyond reach, so one is only drawn between ends that are certain. */
+const OUT_OF_REACH_KM = 1e6
 
-  // Shortest path through the options; stops that can't be placed are passed through without moving.
-  type State = { at: RouteNode | null; cost: number; picks: (RouteNode | null)[] }
-  let states: State[] = [{ at: null, cost: 0, picks: [] }]
-  for (const opts of options) {
-    if (!opts.some(isPlaced)) {
-      states = states.map((s) => ({ ...s, picks: [...s.picks, opts[0]] }))
-      continue
-    }
-    states = opts.map((o) => {
-      let best = states[0]
-      let bestCost = Infinity
-      for (const s of states) {
-        const cost = s.cost + (s.at ? distanceKm(s.at, o!) : 0)
-        if (cost < bestCost) {
-          bestCost = cost
-          best = s
-        }
-      }
-      return { at: o, cost: bestCost, picks: [...best.picks, o] }
-    })
+export interface ResolveOptions {
+  /**
+   * Each repeater relays a flooded packet once and never relays its own, and a stored route lists each repeater once,
+   * so hops are distinct and aren't the ends. Off for traces, which come back the way they went.
+   */
+  relayOnce?: boolean
+}
+
+/**
+ * Resolves hop prefixes to nodes: the combination of matches that makes the shortest route, leaving a stop unplaced
+ * where every match is out of reach of the stops around it.
+ */
+export function resolvePath(label: string, drafts: StopDraft[], nodes: RouteNode[], { relayOnce = true }: ResolveOptions = {}): RoutePath {
+  const ends = new Set(drafts.flatMap((d) => ('hash' in d || !d.node ? [] : [d.node.key])))
+  const matches = drafts.map((d) =>
+    'hash' in d ? matchHop(d.hash, nodes).filter((n) => !relayOnce || !ends.has(n.key)) : d.node ? [d.node] : [],
+  )
+  const placed = matches.map((m) => m.filter(isPlaced))
+  // A certain end can't be left out; a hop or a guessed end can, at a cost.
+  const dropCost = drafts.map((d, i) => (!placed[i].length ? 0 : 'hash' in d || d.guess ? UNPLACED_KM : Infinity))
+  const dropped = (from: number, to: number) => {
+    let cost = 0
+    for (let i = from; i < to; i++) cost += dropCost[i]
+    return cost
   }
-  const picks = states.reduce((a, b) => (b.cost < a.cost ? b : a)).picks
+
+  // Shortest route, where each state is a stop placed at one of its matches, reached from the last placed stop before it.
+  interface State {
+    i: number
+    node: RouteNode | null
+    cost: number
+    prev: State | null
+  }
+  const start: State = { i: -1, node: null, cost: 0, prev: null }
+  const used = (s: State, key: string) => {
+    for (let x: State | null = s; x?.node; x = x.prev) if (x.node.key === key) return true
+    return false
+  }
+  const states: State[] = [start]
+  for (let i = 0; i < drafts.length; i++) {
+    const here: State[] = []
+    for (const node of placed[i]) {
+      let best: State | null = null
+      for (const s of states) {
+        let cost = s.cost + dropped(s.i + 1, i)
+        if (cost === Infinity) continue
+        if (s.node) {
+          if (relayOnce && 'hash' in drafts[i] && used(s, node.key)) continue
+          const km = distanceKm(s.node, node)
+          cost += km + (km > MAX_LINK_KM * (i - s.i) ? OUT_OF_REACH_KM : 0)
+        }
+        if (!best || cost < best.cost) best = { i, node, cost, prev: s }
+      }
+      if (best) here.push(best)
+    }
+    states.push(...here)
+  }
+  let end = start
+  let endCost = Infinity
+  for (const s of states) {
+    const cost = s.cost + dropped(s.i + 1, drafts.length)
+    if (cost < endCost) {
+      end = s
+      endCost = cost
+    }
+  }
+  const chosen = new Map<number, RouteNode>()
+  for (let s: State | null = end; s?.node; s = s.prev) chosen.set(s.i, s.node)
 
   return {
     label,
-    stops: drafts.map((d, i) => ({
-      node: picks[i] ?? null,
-      hash: 'hash' in d ? d.hash.toLowerCase() : undefined,
-      matches: 'hash' in d ? matches[i].length : 1,
-      snr: d.snr,
-    })),
+    stops: drafts.map((d, i): RouteStop => {
+      const outOfRange = !chosen.has(i) && placed[i].length > 0
+      let node = chosen.get(i) ?? null
+      if (!node) {
+        // A hop may still be a matching node that shares no location; an end keeps its name.
+        if ('hash' in d) node = matches[i].find((n) => !isPlaced(n)) ?? null
+        else if (d.node) node = outOfRange ? { ...d.node, lat: null, lon: null } : d.node
+      }
+      return {
+        node,
+        hash: 'hash' in d ? d.hash.toLowerCase() : undefined,
+        matches: 'hash' in d ? matches[i].length : 1,
+        snr: d.snr,
+        ...(outOfRange && { outOfRange }),
+      }
+    }),
   }
 }
 

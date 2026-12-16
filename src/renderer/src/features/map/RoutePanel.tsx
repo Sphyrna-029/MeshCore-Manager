@@ -16,8 +16,14 @@ const hopCount = (p: RoutePath) => p.stops.filter((s) => s.hash !== undefined).l
 
 function stopNote(stop: RouteStop): string | null {
   if (stop.hash === undefined) {
-    if (stop.node?.key === 'unknown') return 'Not in your contacts'
+    if (stop.outOfRange) return 'Too far from the rest of the route to have sent this. Probably another node, so not drawn'
+    if (!stop.node) return null
+    if (stop.node.key === 'unknown') return 'Not in your contacts'
     return isPlaced(stop.node) ? null : 'No location shared'
+  }
+  if (!stop.node && stop.outOfRange) {
+    const known = stop.matches === 1 ? 'The one known repeater with this prefix is' : `All ${stop.matches} known repeaters with this prefix are`
+    return `${known} too far from the rest of the route to be this hop, so it's probably one you haven't heard`
   }
   if (!stop.node) return 'No known repeater has this prefix'
   if (!isPlaced(stop.node)) return 'No location shared, so the line skips it'
@@ -104,7 +110,7 @@ export function RoutePanel({ onFocus }: { onFocus: (lat: number, lon: number) =>
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">
-                    {stop.node?.name ?? <span className="font-mono text-xs">{stop.hash}</span>}
+                    {stop.node?.name ?? (isEnd ? 'Unknown sender' : <span className="font-mono text-xs">{stop.hash}</span>)}
                     {stop.node && stop.hash && <span className="ml-2 font-mono text-xs text-muted-foreground">{stop.hash}</span>}
                   </span>
                   {note && <span className="block text-xs text-muted-foreground">{note}</span>}

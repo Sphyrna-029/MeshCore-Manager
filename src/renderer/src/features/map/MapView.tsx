@@ -785,14 +785,22 @@ export function MapView() {
       cssVar('--traffic-other') || '#f47230',
     ]
     m.addSource('traffic', { type: 'geojson', data: EMPTY })
-    m.addLayer({
-      id: 'traffic-trails',
-      type: 'line',
-      source: 'traffic',
-      filter: ['==', ['geometry-type'], 'LineString'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': trafficColor, 'line-width': 2.5, 'line-opacity': ['get', 'opacity'] },
-    })
+    // Solid where a leg is one link; dashed where it passes repeaters that can't be placed.
+    for (const dashed of [false, true]) {
+      m.addLayer({
+        id: dashed ? 'traffic-trails-dashed' : 'traffic-trails',
+        type: 'line',
+        source: 'traffic',
+        filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'dashed'], dashed]],
+        layout: { 'line-cap': dashed ? 'butt' : 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': trafficColor,
+          'line-width': 2.5,
+          'line-opacity': ['get', 'opacity'],
+          ...(dashed && { 'line-dasharray': [2, 2] }),
+        },
+      })
+    }
     const leg: maplibregl.FilterSpecification = ['==', ['get', 'kind'], 'leg']
     m.addLayer({
       id: 'route-casing',

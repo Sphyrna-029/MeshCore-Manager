@@ -1,6 +1,7 @@
 /**
  * Live traffic on the map. Each packet heard travels as a dot from its sender through the repeaters that relayed it,
- * drawing its path behind it; the path then fades. A ring at your radio marks each arrival. Frames are only drawn
+ * drawing its path behind it; the path then fades. A leg that passes repeaters which can't be placed is dashed, as it
+ * isn't one link. A ring at your radio marks each arrival. Frames are only drawn
  * while something moves or fades, and with reduced motion the dots and rings are skipped.
  */
 import { MercatorCoordinate, type GeoJSONSource, type Map } from 'maplibre-gl'
@@ -21,6 +22,8 @@ type LngLat = [number, number]
 interface Anim {
   kind: TrafficKind
   coords: LngLat[]
+  /** For each leg (coords[i] to coords[i + 1]): it passes stops that can't be placed. */
+  gaps: boolean[]
   /** Cumulative distance along `coords`, in Mercator units. */
   dist: number[]
   heard: LngLat | null
@@ -57,13 +60,22 @@ export function createTraffic(map: Map) {
       const share = a.travel ? Math.min(1, t / a.travel) : 1
       const fade = t < a.travel ? 1 : Math.max(0, 1 - (t - a.travel) / TRAIL_MS)
       if (a.coords.length > 1) {
-        let line = a.coords
+        // The legs travelled so far, the one under way ending at the dot, in runs of solid or dashed legs.
+        let pts = a.coords
         if (share < 1) {
           const { at, index } = pointAlong(a, share)
-          line = [...a.coords.slice(0, index), at]
+          pts = [...a.coords.slice(0, index), at]
           features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { kind: a.kind, role: 'pulse' } })
         }
-        features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: line }, properties: { kind: a.kind, opacity: 0.85 * fade } })
+        let run: LngLat[] = [pts[0]]
+        for (let k = 0; k < pts.length - 1; k++) {
+          run.push(pts[k + 1])
+          if (k === pts.length - 2 || a.gaps[k + 1] !== a.gaps[k]) {
+            const properties = { kind: a.kind, opacity: 0.85 * fade, dashed: a.gaps[k] }
+            features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties })
+            run = [pts[k + 1]]
+          }
+        }
       }
       const since = t - a.travel
       if (a.heard && since >= 0 && since < RING_MS && !reducedMotion()) {
@@ -96,9 +108,17 @@ export function createTraffic(map: Map) {
      */
     add(trace: PacketTrace, selfAt: LngLat | null, ageMs = 0) {
       const coords: LngLat[] = []
+      const gaps: boolean[] = []
       let lastKey = ''
+      let passed = false
       for (const stop of trace.path?.stops ?? []) {
-        if (!isPlaced(stop.node) || stop.node.key === lastKey) continue
+        if (!isPlaced(stop.node)) {
+          passed = coords.length > 0
+          continue
+        }
+        if (stop.node.key === lastKey) continue
+        if (coords.length) gaps.push(passed)
+        passed = false
         lastKey = stop.node.key
         coords.push([stop.node.lon, stop.node.lat])
       }
@@ -111,7 +131,7 @@ export function createTraffic(map: Map) {
         dist.push(dist[i - 1] + Math.hypot(q.x - p.x, q.y - p.y))
       }
       const travel = ageMs || reducedMotion() || coords.length < 2 ? 0 : Math.min(MAX_TRAVEL_MS, (coords.length - 1) * LEG_MS)
-      anims.push({ kind: trace.kind, coords, dist, heard: ageMs ? null : heard, start: performance.now() - ageMs, travel })
+      anims.push({ kind: trace.kind, coords, gaps, dist, heard: ageMs ? null : heard, start: performance.now() - ageMs, travel })
       if (anims.length > MAX_PACKETS) anims.splice(0, anims.length - MAX_PACKETS)
       if (!raf) raf = requestAnimationFrame(frame)
     },

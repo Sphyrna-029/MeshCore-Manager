@@ -194,8 +194,9 @@ export function TrafficPanel() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Flooded packets are drawn from their sender through each repeater that relayed them. Packets on a stored route
-        only list the hops still ahead, so they are listed but not drawn.
+        Flooded packets are drawn from their sender through each repeater that relayed them. A dashed line passes
+        repeaters that can't be placed: unknown, or matching only nodes too far away to be them. Packets on a stored
+        route only list the hops still ahead, so they are listed but not drawn.
       </p>
     </section>
   )

@@ -88,7 +88,7 @@ export function traceRoute(trace: TraceResult, title = 'Trace'): RouteView {
     title,
     detail: `${hopsText(hops.length)}, then back to you`,
     note: 'Each leg is labelled with the SNR it was heard at.',
-    paths: [resolvePath('Trace', drafts, nodes)],
+    paths: [resolvePath('Trace', drafts, nodes, { relayOnce: false })],
     snrFloor,
   }
 }
@@ -116,14 +116,16 @@ export function messageRoute(m: StoredMessage): RouteView | null {
     return null
   }
 
-  // Channel senders are known only by name.
+  // Channel senders are known only by name, which another node may share.
   let sender: RouteNode
+  let guess = false
   if (out) sender = self
   else if (contact) sender = toNode(contact)
   else {
     const named = Object.values(contacts).filter((c) => c.name === m.senderName)
     const match = named.find((c) => c.type === AdvType.Chat) ?? named[0]
     sender = match ? toNode(match) : { key: 'unknown', name: m.senderName || 'Unknown sender', type: AdvType.Chat, lat: null, lon: null }
+    guess = !!match
   }
 
   // A room's posts name their author; a direct message comes from the contact itself.
@@ -133,7 +135,7 @@ export function messageRoute(m: StoredMessage): RouteView | null {
   const copies = [...m.paths].sort((a, b) => a.at - b.at)
   const paths = copies.map((p, i) => {
     const hops = p.hops ? p.hops.split(',') : []
-    const drafts: StopDraft[] = [{ node: sender }, ...hops.map((hash) => ({ hash })), { node: self, snr: p.snr }]
+    const drafts: StopDraft[] = [{ node: sender, guess }, ...hops.map((hash) => ({ hash })), { node: self, snr: p.snr }]
     const label = out ? `Relay ${i + 1}` : i === 0 ? 'First heard' : `Copy ${i + 1}`
     return resolvePath(label, drafts, nodes)
   })
@@ -196,31 +198,39 @@ export function trafficKind(payloadType: number): TrafficKind {
   return 'other'
 }
 
-/** Who sent a packet: adverts and logins carry the full key, channel messages a name, others one byte of key. */
-function packetOrigin(item: RxLogItem, ctx: RouteContext): RouteNode | null {
+/**
+ * Who sent a packet: adverts and logins carry the full key, channel messages a name, others one byte of key. A name or
+ * a byte can belong to a node you don't know of, so a match on either is only a guess.
+ */
+function packetOrigin(item: RxLogItem, ctx: RouteContext): { node: RouteNode; guess: boolean } | null {
   const p = item.packet!
   const { nodes, self, selfKey, selfName } = ctx
   const byKey = (hex: string) => (hex === selfKey ? self : nodes.find((n) => n.key === hex))
   if (p.advert) {
     const key = toHex(p.advert.publicKey)
     const known = byKey(key)
-    if (known) return known
+    if (known) return { node: known, guess: false }
     // Not a contact, but the advert says where it is.
     const { lat, lon } = p.advert
     const placed = lat !== undefined && lon !== undefined && hasLocation(lat, lon)
-    return { key, name: p.advert.name || key.slice(0, 8), type: p.advert.type, lat: placed ? lat : null, lon: placed ? lon : null }
+    return { node: { key, name: p.advert.name || key.slice(0, 8), type: p.advert.type, lat: placed ? lat : null, lon: placed ? lon : null }, guess: false }
   }
   if (item.sender !== undefined) {
-    if (item.sender === selfName) return self
+    if (item.sender === selfName) return { node: self, guess: false }
     const named = nodes.filter((n) => (n.radioName ?? n.name) === item.sender)
-    return named.find((n) => n.type === AdvType.Chat) ?? named[0] ?? { key: 'unknown', name: item.sender || 'Unknown sender', type: AdvType.Chat, lat: null, lon: null }
+    const match = named.find((n) => n.type === AdvType.Chat) ?? named[0]
+    if (match) return { node: match, guess: true }
+    return { node: { key: 'unknown', name: item.sender || 'Unknown sender', type: AdvType.Chat, lat: null, lon: null }, guess: false }
   }
-  if (p.payloadType === PayloadType.AnonReq && p.payload.length >= 33) return byKey(toHex(p.payload.subarray(1, 33))) ?? null
+  if (p.payloadType === PayloadType.AnonReq && p.payload.length >= 33) {
+    const known = byKey(toHex(p.payload.subarray(1, 33)))
+    return known ? { node: known, guess: false } : null
+  }
   if (p.srcHash !== undefined) {
     const prefix = p.srcHash.toString(16).padStart(2, '0')
     const candidates = nodes.filter((n) => n.key.startsWith(prefix))
     if (selfKey.startsWith(prefix)) candidates.push(self)
-    return candidates.length === 1 ? candidates[0] : null
+    return candidates.length === 1 ? { node: candidates[0], guess: true } : null
   }
   return null
 }
@@ -231,7 +241,7 @@ export function packetTrace(item: RxLogItem, ctx: RouteContext = context()): Pac
   const label = PACKET_LABEL[p.payloadType] ?? `Type ${p.payloadType}`
   const flood = p.routeType === RouteType.Flood || p.routeType === RouteType.TransportFlood
   const origin = packetOrigin(item, ctx)
-  const base = { id: item.id, at: item.at, snr: item.snr, kind: trafficKind(p.payloadType), label, from: origin?.name ?? null, flood }
+  const base = { id: item.id, at: item.at, snr: item.snr, kind: trafficKind(p.payloadType), label, from: origin?.node.name ?? null, flood }
   // Trace packets carry SNR readings where other packets carry their path.
   if (p.payloadType === PayloadType.Trace) return { ...base, path: null, ahead: [] }
   const hops = p.hops.map(toHex)
@@ -242,8 +252,11 @@ export function packetTrace(item: RxLogItem, ctx: RouteContext = context()): Pac
     })
     return { ...base, path: null, ahead }
   }
-  const drafts: StopDraft[] = [{ node: origin }, ...hops.map((hash) => ({ hash })), { node: ctx.self, snr: item.snr }]
-  return { ...base, path: resolvePath(label, drafts, ctx.nodes), ahead: [] }
+  const drafts: StopDraft[] = [{ node: origin?.node ?? null, guess: origin?.guess }, ...hops.map((hash) => ({ hash })), { node: ctx.self, snr: item.snr }]
+  const path = resolvePath(label, drafts, ctx.nodes)
+  // A one-byte guess at the sender that the route rules out was someone else.
+  const ruledOut = path.stops[0].outOfRange && p.srcHash !== undefined
+  return { ...base, from: ruledOut ? null : base.from, path, ahead: [] }
 }
 
 export function packetRoute(t: PacketTrace): RouteView | null {

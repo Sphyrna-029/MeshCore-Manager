@@ -42,6 +42,38 @@ describe('resolvePath', () => {
     expect(legs[0]).toMatchObject({ skipped: true, uncertain: true })
   })
 
+  it("never has a node relay its own packet, or relay one twice", () => {
+    // Summit is nearest itself, but a sender doesn't relay what it sent.
+    const p = resolvePath('x', [{ node: summit }, { hash: '3a' }, { hash: '7c' }, { node: self }], nodes)
+    expect(p.stops.map((s) => s.node?.name)).toEqual(['Summit', 'Ridge', 'Harbour', 'Me'])
+    expect(p.stops[1].matches).toBe(1)
+    const twice = resolvePath('x', [{ node: alice }, { hash: '3a' }, { hash: '3a' }, { node: self }], nodes)
+    expect(new Set(twice.stops.slice(1, 3).map((s) => s.node?.name))).toEqual(new Set(['Ridge', 'Summit']))
+  })
+
+  it('leaves a hop unplaced when every match is out of reach', () => {
+    const far = node('f00000', 'Far Away', -41.29, 174.78) // about 500 km south
+    const p = resolvePath('x', [{ node: alice }, { hash: 'f0' }, { node: self }], [...nodes, far])
+    expect(p.stops[1]).toMatchObject({ node: null, matches: 1, outOfRange: true })
+    expect(routeLegs(p)).toMatchObject([{ from: { name: 'Alice' }, to: { name: 'Me' }, skipped: true, uncertain: true }])
+  })
+
+  it('keeps a match within reach even with no placed stop before it', () => {
+    const p = resolvePath('x', [{ node: null }, { hash: '3a' }, { node: self }], nodes)
+    expect(p.stops[1].node?.name).toBe('Ridge')
+    expect(p.stops[1].outOfRange).toBeUndefined()
+  })
+
+  it('drops a guessed sender that is out of reach, but not a certain one', () => {
+    const farChat = node('b00000', 'Bob', -41.29, 174.78, AdvType.Chat)
+    const guessed = resolvePath('x', [{ node: farChat, guess: true }, { hash: '7c' }, { node: self }], nodes)
+    expect(guessed.stops[0]).toMatchObject({ node: { name: 'Bob', lat: null, lon: null }, outOfRange: true })
+    expect(routeLegs(guessed).map((l) => `${l.from.name}>${l.to.name}`)).toEqual(['Harbour>Me'])
+    const certain = resolvePath('x', [{ node: farChat }, { hash: '7c' }, { node: self }], nodes)
+    expect(certain.stops[0].node?.lat).toBe(-41.29)
+    expect(routeLegs(certain).map((l) => `${l.from.name}>${l.to.name}`)).toEqual(['Bob>Harbour', 'Harbour>Me'])
+  })
+
   it('works with no placed ends', () => {
     const p = resolvePath('x', [{ node: null }, { hash: '7c' }], nodes)
     expect(p.stops[1].node?.name).toBe('Harbour')
@@ -55,6 +87,7 @@ describe('routeLegs', () => {
       'trace',
       [{ node: self }, { hash: '7c', snr: 6.5 }, { hash: '7c11', snr: 3 }, { hash: '7c', snr: 5 }, { node: self, snr: 8.25 }],
       nodes,
+      { relayOnce: false },
     )
     const legs = routeLegs(p)
     // the turnaround repeats the same node, which draws no leg
@@ -64,7 +97,7 @@ describe('routeLegs', () => {
   })
 
   it('numbers each placed hop where it first appears', () => {
-    const p = resolvePath('x', [{ node: self }, { hash: '3a' }, { hash: '7c' }, { hash: '3a' }, { node: self }], nodes)
+    const p = resolvePath('x', [{ node: self }, { hash: '3a' }, { hash: '7c' }, { hash: '3a' }, { node: self }], nodes, { relayOnce: false })
     expect([...hopNumbers(p)]).toEqual([
       ['3a1111', 1],
       ['7c1111', 2],
