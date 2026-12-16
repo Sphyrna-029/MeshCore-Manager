@@ -6,8 +6,8 @@
 import Dexie from 'dexie'
 import { db } from './db'
 import { hasLocation } from './format'
-import { decodeLpp } from './meshcore/lpp'
-import { errorText, requireClient } from './session'
+import { errorText } from './session'
+import { requestTelemetry } from './telemetry'
 import { gpsFromLpp, mergeFix, type Fix } from './tracks'
 import { useMesh } from '@/store/mesh'
 import { isTracked, setNodeStatus, useTracking } from '@/store/tracking'
@@ -59,7 +59,7 @@ async function tick() {
   asking = true
   setNodeStatus(key, { asking: true, askedAt: now })
   try {
-    const position = gpsFromLpp(decodeLpp(await requireClient().getTelemetry(mesh.contacts[key].publicKey)))
+    const position = gpsFromLpp(await requestTelemetry(mesh.contacts[key]))
     if (position) {
       await recordFix(key, { ...position, at: Date.now(), source: 'telemetry' })
       setNodeStatus(key, { problem: undefined })

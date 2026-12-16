@@ -23,7 +23,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { AdvType, AdvTypeName, ContactFlag } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { formatPath, hopLabel, parsePathString, splitPath } from '@/lib/meshcore/path'
-import { decodeLpp, formatLppValue, type LppValue } from '@/lib/meshcore/lpp'
+import { formatLppValue, lppLabel, type LppValue } from '@/lib/meshcore/lpp'
 import type { Contact, TraceResult } from '@/lib/meshcore/types'
 import { contactConv, errorText, refreshContact, refreshContacts, requireClient } from '@/lib/session'
 import { contactUri } from '@/lib/uri'
@@ -40,6 +40,8 @@ import { RemotePanel } from '../remote/RemotePanel'
 import { startTracking, stopTracking, useIsTracked, useTracking } from '@/store/tracking'
 import { blockId } from '@/lib/blocks'
 import { blockContact, unblock, useBlockedKey } from '@/store/blocks'
+import { requestTelemetry } from '@/lib/telemetry'
+import { TelemetryHistory } from './TelemetryHistory'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
 function roundTrip(contact: Contact) {
@@ -273,7 +275,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
             variant="outline"
             disabled={!online || !!busy}
             onClick={() =>
-              void run('Telemetry', async () => setTelemetry(decodeLpp(await requireClient().getTelemetry(contact.publicKey))))
+              void run('Telemetry', async () => setTelemetry(await requestTelemetry(contact)))
             }
           >
             {busy === 'Telemetry' && <Loader2 className="size-4 animate-spin" />}
@@ -304,6 +306,9 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
             </div>
           )}
         </section>
+
+        <Separator />
+        <TelemetryHistory contact={contact} keyHex={keyHex} name={name} />
 
         <Separator />
         <TrackingSection contactKey={keyHex} name={name} />
@@ -547,10 +552,7 @@ export function LppTable({ values }: { values: LppValue[] }) {
       <tbody>
         {values.map((v, i) => (
           <tr key={i} className="border-b last:border-b-0">
-            <td className="py-1.5 text-muted-foreground">
-              {v.name}
-              {v.channel > 1 ? ` (ch ${v.channel})` : ''}
-            </td>
+            <td className="py-1.5 text-muted-foreground">{lppLabel(v.channel, v.type)}</td>
             <td className="py-1.5 text-right font-mono text-xs">{formatLppValue(v)}</td>
           </tr>
         ))}

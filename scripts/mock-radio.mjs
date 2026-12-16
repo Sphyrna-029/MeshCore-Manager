@@ -183,8 +183,22 @@ function walkerAt(ms) {
   return { lat: -36.8705 + 0.008 * Math.sin(t), lon: 174.7762 + 0.01 * Math.cos(t) }
 }
 
+/** What a sensor reads at a time: a daily temperature cycle, humidity against it, slow pressure, a draining battery. */
+function weatherAt(ms) {
+  const day = (ms / 86_400_000) * 2 * Math.PI
+  const jitter = (n) => (Math.sin(ms / 997_000) + Math.sin(ms / 2_131_000)) * n
+  const temp = 16 + 4 * Math.sin(day - Math.PI / 2 - 0.6) + jitter(0.3)
+  return {
+    temp,
+    humidity: Math.min(100, Math.max(0, 72 - 3 * (temp - 16) + jitter(1))),
+    pressure: 1013 + 4 * Math.sin(ms / (3 * 86_400_000) * 2 * Math.PI) + jitter(0.2),
+    battery: 4.1 - ((ms / 3_600_000) % 72) * 0.004,
+  }
+}
+
 function telemetry(c) {
-  const lpp = w().u8(1).u8(116).bytes(Buffer.from([0x01, 0x98])) // 4.08 V, big-endian per Cayenne
+  const v = Buffer.alloc(2); v.writeUInt16BE(Math.round((c?.type === 4 ? weatherAt(Date.now()).battery : 4.08) * 100))
+  const lpp = w().u8(1).u8(116).bytes(v) // big-endian per Cayenne
   if (c?.moving) {
     // Cayenne GPS: latitude and longitude in 0.0001°, altitude in 0.01 m, each a signed 24-bit big-endian number.
     const { lat, lon } = walkerAt(Date.now())
@@ -195,9 +209,10 @@ function telemetry(c) {
     lpp.u8(1).u8(136).bytes(g)
   }
   if (!c || c.type === 4) {
-    const t = Buffer.alloc(2); t.writeInt16BE(184) // 18.4 °C
-    lpp.u8(2).u8(103).bytes(t).u8(2).u8(104).u8(143) // 71.5 %
-    const p = Buffer.alloc(2); p.writeUInt16BE(10132) // 1013.2 hPa
+    const x = weatherAt(Date.now())
+    const t = Buffer.alloc(2); t.writeInt16BE(Math.round(x.temp * 10))
+    lpp.u8(2).u8(103).bytes(t).u8(2).u8(104).u8(Math.round(x.humidity * 2))
+    const p = Buffer.alloc(2); p.writeUInt16BE(Math.round(x.pressure * 10))
     lpp.u8(2).u8(115).bytes(p)
   }
   return lpp.get()

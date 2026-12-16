@@ -19,6 +19,7 @@ import { handleDeepLink } from '@/features/contacts/importLinks'
 import { autoConnect, loadCachedContacts } from '@/lib/session'
 import { loadNotes } from '@/store/notes'
 import { startTracker } from '@/lib/tracker'
+import { startSensorLogger } from '@/lib/sensorLogger'
 import { useMesh } from '@/store/mesh'
 import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
@@ -35,6 +36,7 @@ export default function App() {
   useEffect(() => {
     void loadNotes()
     startTracker()
+    startSensorLogger()
     // Show the last radio's saved history straight away, then try to reconnect.
     void (async () => {
       const last = await db.conversations.orderBy('[deviceKey+lastMessageAt]').last()

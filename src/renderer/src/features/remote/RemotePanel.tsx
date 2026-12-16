@@ -9,10 +9,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { db } from '@/lib/db'
 import { toHex, bytesEqual } from '@/lib/meshcore/bytes'
 import { AdvType } from '@/lib/meshcore/constants'
-import { decodeLpp, type LppValue } from '@/lib/meshcore/lpp'
+import type { LppValue } from '@/lib/meshcore/lpp'
 import type { Contact, Neighbour, RepeaterStatus } from '@/lib/meshcore/types'
 import { cliConv, errorText, requireClient, sendMessage } from '@/lib/session'
 import { logoutFrom, roleName } from '@/lib/remote'
+import { requestTelemetry } from '@/lib/telemetry'
 import { batteryPercent, formatDuration, relativeTime } from '@/lib/format'
 import { useMesh } from '@/store/mesh'
 import { contactName, useNotes } from '@/store/notes'
@@ -187,7 +188,7 @@ function NeighboursTab({ contact }: { contact: Contact }) {
 }
 
 function TelemetryTab({ contact }: { contact: Contact }) {
-  const { data, busy, error, load } = useRemote<LppValue[]>(async () => decodeLpp(await requireClient().getTelemetry(contact.publicKey)))
+  const { data, busy, error, load } = useRemote<LppValue[]>(() => requestTelemetry(contact))
   return (
     <div className="space-y-2">
       <LoadBar busy={busy} error={error} onLoad={() => void load()} label={data ? 'Refresh' : 'Request telemetry'} />

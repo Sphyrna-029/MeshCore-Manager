@@ -108,6 +108,23 @@ export interface TrackPoint {
   source: 'advert' | 'telemetry'
 }
 
+/** One value in a telemetry reading: an LPP channel and type, and the number it carried. */
+export interface SensorValue {
+  channel: number
+  type: number
+  value: number
+}
+
+/** The numbers one telemetry reply carried, for graphing. Kept on this computer only, shared by every radio. */
+export interface TelemetryReading {
+  id?: number
+  /** The node's full public key, hex. */
+  key: string
+  /** When the reply came (local time, ms). */
+  at: number
+  values: SensorValue[]
+}
+
 export interface RemoteAuth {
   deviceKey: string
   key: string
@@ -121,6 +138,7 @@ class MeshDb extends Dexie {
   auth!: Dexie.Table<RemoteAuth, [string, string]>
   notes!: Dexie.Table<ContactNote, string>
   trackPoints!: EntityTable<TrackPoint, 'id'>
+  telemetry!: EntityTable<TelemetryReading, 'id'>
 
   constructor() {
     // Named after the app's first name, MeshCore Desktop. Renaming the database would lose everyone's saved history.
@@ -133,6 +151,7 @@ class MeshDb extends Dexie {
     })
     this.version(2).stores({ notes: 'key' })
     this.version(3).stores({ trackPoints: '++id, key, [key+at]' })
+    this.version(4).stores({ telemetry: '++id, key, [key+at]' })
   }
 }
 

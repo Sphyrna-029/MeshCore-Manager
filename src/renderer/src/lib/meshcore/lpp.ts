@@ -13,6 +13,8 @@ interface Spec {
   unit: string
   size: number
   read: (v: DataView, o: number) => LppValue['value']
+  /** Decimal places the encoding carries, for scalar values. */
+  dp?: number
 }
 
 const s16 = (v: DataView, o: number) => v.getInt16(o)
@@ -26,29 +28,29 @@ const s24 = (v: DataView, o: number) => {
 const SPECS: Record<number, Spec> = {
   0: { name: 'Digital input', unit: '', size: 1, read: (v, o) => v.getUint8(o) },
   1: { name: 'Digital output', unit: '', size: 1, read: (v, o) => v.getUint8(o) },
-  2: { name: 'Analog input', unit: '', size: 2, read: (v, o) => s16(v, o) / 100 },
-  3: { name: 'Analog output', unit: '', size: 2, read: (v, o) => s16(v, o) / 100 },
+  2: { name: 'Analog input', unit: '', size: 2, read: (v, o) => s16(v, o) / 100, dp: 2 },
+  3: { name: 'Analog output', unit: '', size: 2, read: (v, o) => s16(v, o) / 100, dp: 2 },
   100: { name: 'Generic', unit: '', size: 4, read: u32 },
   101: { name: 'Illuminance', unit: 'lx', size: 2, read: u16 },
   102: { name: 'Presence', unit: '', size: 1, read: (v, o) => v.getUint8(o) },
-  103: { name: 'Temperature', unit: '°C', size: 2, read: (v, o) => s16(v, o) / 10 },
-  104: { name: 'Humidity', unit: '%', size: 1, read: (v, o) => v.getUint8(o) / 2 },
+  103: { name: 'Temperature', unit: '°C', size: 2, read: (v, o) => s16(v, o) / 10, dp: 1 },
+  104: { name: 'Humidity', unit: '%', size: 1, read: (v, o) => v.getUint8(o) / 2, dp: 1 },
   113: {
     name: 'Accelerometer',
     unit: 'g',
     size: 6,
     read: (v, o) => [s16(v, o) / 1000, s16(v, o + 2) / 1000, s16(v, o + 4) / 1000],
   },
-  115: { name: 'Pressure', unit: 'hPa', size: 2, read: (v, o) => u16(v, o) / 10 },
-  116: { name: 'Voltage', unit: 'V', size: 2, read: (v, o) => u16(v, o) / 100 },
-  117: { name: 'Current', unit: 'A', size: 2, read: (v, o) => u16(v, o) / 1000 },
+  115: { name: 'Pressure', unit: 'hPa', size: 2, read: (v, o) => u16(v, o) / 10, dp: 1 },
+  116: { name: 'Voltage', unit: 'V', size: 2, read: (v, o) => u16(v, o) / 100, dp: 2 },
+  117: { name: 'Current', unit: 'A', size: 2, read: (v, o) => u16(v, o) / 1000, dp: 3 },
   118: { name: 'Frequency', unit: 'Hz', size: 4, read: u32 },
   120: { name: 'Percentage', unit: '%', size: 1, read: (v, o) => v.getUint8(o) },
   121: { name: 'Altitude', unit: 'm', size: 2, read: s16 },
   125: { name: 'Concentration', unit: 'ppm', size: 2, read: u16 },
   128: { name: 'Power', unit: 'W', size: 2, read: u16 },
-  130: { name: 'Distance', unit: 'm', size: 4, read: (v, o) => u32(v, o) / 1000 },
-  131: { name: 'Energy', unit: 'kWh', size: 4, read: (v, o) => u32(v, o) / 1000 },
+  130: { name: 'Distance', unit: 'm', size: 4, read: (v, o) => u32(v, o) / 1000, dp: 3 },
+  131: { name: 'Energy', unit: 'kWh', size: 4, read: (v, o) => u32(v, o) / 1000, dp: 3 },
   132: { name: 'Direction', unit: '°', size: 2, read: u16 },
   133: { name: 'Time', unit: '', size: 4, read: u32 },
   134: {
@@ -83,11 +85,27 @@ export function decodeLpp(bytes: Uint8Array): LppValue[] {
   return out
 }
 
+/** LPP channel 1 is the node itself (MeshCore's TELEM_CHANNEL_SELF); sensors attached to it take channels 2 and up. */
+export const SELF_CHANNEL = 1
+
+/** What a value measures. On the node's own channel the voltage is its battery, and the temperature its chip's. */
+export function lppLabel(channel: number, type: number): string {
+  if (channel === SELF_CHANNEL && type === 116) return 'Battery voltage'
+  if (channel === SELF_CHANNEL && type === 103) return 'Chip temperature'
+  const name = SPECS[type]?.name ?? `Type ${type}`
+  return channel > SELF_CHANNEL ? `${name} (ch ${channel})` : name
+}
+
+export const lppUnit = (type: number) => SPECS[type]?.unit ?? ''
+
+/** Decimal places a value of this type is sent with. */
+export const lppDecimals = (type: number) => SPECS[type]?.dp ?? 0
+
 export function formatLppValue(x: LppValue): string {
   const val = x.value
   if (typeof val === 'number') {
     if (x.type === 133) return new Date(val * 1000).toLocaleString()
-    return `${Number.isInteger(val) ? val : val.toFixed(2)}${x.unit ? ` ${x.unit}` : ''}`
+    return `${val.toFixed(SPECS[x.type]?.dp ?? (Number.isInteger(val) ? 0 : 2))}${x.unit ? ` ${x.unit}` : ''}`
   }
   if (Array.isArray(val)) return val.join(', ') + (x.unit ? ` ${x.unit}` : '')
   return `${val.lat.toFixed(5)}, ${val.lon.toFixed(5)} (${val.alt} m)`
