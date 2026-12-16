@@ -19,7 +19,7 @@ import { displayName, useNotes } from '@/store/notes'
 import { useClashes } from '@/store/clashes'
 import { otherNames } from '@/lib/prefixes'
 import { cn } from '@/lib/utils'
-import { ContactDetail } from './ContactDetail'
+import { ContactDetail, isManagedType } from './ContactDetail'
 import { AddContactDialog } from './AddContactDialog'
 import { addHeardContact } from './importLinks'
 import { CleanupDialog } from './CleanupDialog'
@@ -141,9 +141,11 @@ export function ContactsView() {
   }
 
   const count = Object.keys(contacts).length
+  // A repeater, room server or sensor opens as a page in the list's place; anything else beside it.
+  const page = !!detailKey && !!contacts[detailKey] && isManagedType(contacts[detailKey].type)
   return (
     <div className="flex h-full min-w-0">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={cn('flex min-w-0 flex-1 flex-col', page && 'md:hidden')}>
         <PageHeader
           title="Contacts"
           subtitle={`${count}${maxContacts ? ` of ${maxContacts}` : ''} stored on the radio${maxContacts && count / maxContacts >= 0.9 ? ', nearly full' : ''}`}

@@ -41,6 +41,7 @@ import { startTracking, stopTracking, useIsTracked, useTracking } from '@/store/
 import { blockId } from '@/lib/blocks'
 import { blockContact, unblock, useBlockedKey } from '@/store/blocks'
 import { requestTelemetry } from '@/lib/telemetry'
+import { cn } from '@/lib/utils'
 import { TelemetryHistory } from './TelemetryHistory'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
@@ -65,6 +66,9 @@ interface Ping {
   error?: string
 }
 
+/** Repeaters, room servers and sensors: nodes you log in to and manage. Their details open as a page, not a side panel. */
+export const isManagedType = (type: number) => type === AdvType.Repeater || type === AdvType.Room || type === AdvType.Sensor
+
 export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: () => void }) {
   const contact = useMesh((s) => s.contacts[keyHex])
   const lastHeard = useMesh((s) => s.lastHeard[keyHex])
@@ -83,7 +87,9 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
   if (!contact) return null
   const clash = clashes.byKey.get(keyHex)
 
-  const isRemote = contact.type === AdvType.Repeater || contact.type === AdvType.Room || contact.type === AdvType.Sensor
+  // A managed node gets the whole content area: its details on the left, and remote management (with its console) on
+  // the right, each scrolling on its own.
+  const page = isManagedType(contact.type)
   const fav = (contact.flags & ContactFlag.Favourite) !== 0
 
   async function run(name: string, fn: () => Promise<void>) {
@@ -123,11 +129,21 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
 
   return (
     // On a phone the details cover the list, with a back button.
-    <aside className="fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto md:w-[400px] md:shrink-0 md:border-l">
-      <div className="box-content flex h-14 shrink-0 items-center gap-3 border-b pt-[env(safe-area-inset-top)] pr-4 pl-1 md:px-4">
+    <aside
+      className={cn(
+        'fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto',
+        page ? 'md:min-w-0 md:flex-1' : 'md:w-[400px] md:shrink-0 md:border-l',
+      )}
+    >
+      <div className={cn('box-content flex h-14 shrink-0 items-center gap-3 border-b pt-[env(safe-area-inset-top)] pr-4 pl-1', page ? 'md:px-6' : 'md:px-4')}>
         <Button size="icon" variant="ghost" className="-mr-2 size-10 md:hidden" onClick={onClose} aria-label="Back to contacts">
           <ChevronLeft className="size-5" />
         </Button>
+        {page && (
+          <Button size="sm" variant="ghost" className="-ml-2 hidden md:inline-flex" onClick={onClose}>
+            <ChevronLeft className="size-4" /> Contacts
+          </Button>
+        )}
         <Avatar name={name} seed={keyHex} type={contact.type} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{name}</h2>
@@ -136,208 +152,215 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
             {name !== contact.name && contact.name && `, advertises as ${contact.name}`}
           </p>
         </div>
-        <Button size="icon" variant="ghost" className="hidden size-8 md:inline-flex" onClick={onClose} aria-label="Close">
-          <X className="size-4" />
-        </Button>
-      </div>
-      <div className="flex-1 space-y-5 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {blocked && (
-          <div className="flex items-center gap-3 rounded-md border bg-muted px-3 py-2">
-            <Ban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Blocked. Its messages are ignored on this computer.</p>
-            <Button size="sm" variant="outline" className="h-7 shrink-0" onClick={() => unblock(blockId(blocked))}>
-              Unblock
-            </Button>
-          </div>
-        )}
-        <div className="flex flex-wrap gap-2">
-          {contact.type === AdvType.Repeater && (
-            <Button size="sm" disabled={!online || !!busy} onClick={() => void ping()} title="Send a trace to the repeater and back">
-              {busy === 'Ping' ? <Loader2 className="size-4 animate-spin" /> : <Activity className="size-4" />} Ping
-            </Button>
-          )}
-          {(contact.type === AdvType.Chat || contact.type === AdvType.Room) && (
-            <Button size="sm" onClick={() => useUi.getState().openConversation(contactConv(keyHex))}>
-              <MessageSquare className="size-4" /> Message
-            </Button>
-          )}
-          <Button size="sm" variant="outline" disabled={!online || !!busy} onClick={() => void setFlags(contact.flags ^ ContactFlag.Favourite)}>
-            <Star className={fav ? 'size-4 fill-warning text-warning' : 'size-4'} /> {fav ? 'Favorite' : 'Add to favorites'}
+        {!page && (
+          <Button size="icon" variant="ghost" className="hidden size-8 md:inline-flex" onClick={onClose} aria-label="Close">
+            <X className="size-4" />
           </Button>
-          {hasLocation(contact.lat, contact.lon) && (
-            <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ view: 'map', detailKey: keyHex })}>
-              <MapPin className="size-4" /> Map
-            </Button>
+        )}
+      </div>
+      <div
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto',
+          page && 'md:grid md:grid-cols-[340px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden xl:grid-cols-[420px_minmax(0,1fr)]',
+        )}
+      >
+        <div className={cn('space-y-5 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]', page && 'md:overflow-y-auto md:border-r md:p-6')}>
+          {blocked && (
+            <div className="flex items-center gap-3 rounded-md border bg-muted px-3 py-2">
+              <Ban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <p className="min-w-0 flex-1 text-sm text-muted-foreground">Blocked. Its messages are ignored on this computer.</p>
+              <Button size="sm" variant="outline" className="h-7 shrink-0" onClick={() => unblock(blockId(blocked))}>
+                Unblock
+              </Button>
+            </div>
           )}
-        </div>
-
-        {pings.length > 0 && <PingList pings={pings} direct={contact.outPathLen === 0xff} use24h={use24h} />}
-
-        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-sm">
-          <Field label="Public key">
-            <button
-              className="flex items-center gap-1.5 text-left font-mono text-xs break-all hover:underline"
-              onClick={() => {
-                void navigator.clipboard.writeText(keyHex)
-                toast.success('Public key copied')
-              }}
-            >
-              {keyHex}
-              <Copy className="size-3 shrink-0" />
-            </button>
-          </Field>
-          {contact.type === AdvType.Repeater && (
-            <Field label="Path prefix">
-              <span className="font-mono text-xs">{keyHex.slice(0, clashes.size * 2)}</span>
-              {clash && <ClashNote clash={clash} keyHex={keyHex} />}
-            </Field>
-          )}
-          <Field label="Route">
-            {hopLabel(contact.outPathLen)}
-            {splitPath(contact.outPathLen, contact.outPath).length > 0 && (
-              <span className="block font-mono text-xs text-muted-foreground">{formatPath(contact.outPathLen, contact.outPath)}</span>
-            )}
-            {hasStoredRoute(contact) && (
-              <button className="block text-xs text-primary hover:underline" onClick={() => showRoute(contactRoute(contact))}>
-                Show on map
-              </button>
-            )}
-          </Field>
-          <Field label="Last heard">{relativeTime(lastHeard ?? 0)}</Field>
-          <Field label="Last advert">{contact.lastAdvert ? new Date(contact.lastAdvert * 1000).toLocaleString() : 'Never'}</Field>
-          {hasLocation(contact.lat, contact.lon) && <Field label="Location">{formatCoord(contact.lat, contact.lon)}</Field>}
-        </dl>
-
-        <Separator />
-        <NotesSection keyHex={keyHex} radioName={contact.name} type={contact.type} />
-
-        <Separator />
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">Routing</h3>
           <div className="flex flex-wrap gap-2">
+            {contact.type === AdvType.Repeater && (
+              <Button size="sm" disabled={!online || !!busy} onClick={() => void ping()} title="Send a trace to the repeater and back">
+                {busy === 'Ping' ? <Loader2 className="size-4 animate-spin" /> : <Activity className="size-4" />} Ping
+              </Button>
+            )}
+            {(contact.type === AdvType.Chat || contact.type === AdvType.Room) && (
+              <Button size="sm" onClick={() => useUi.getState().openConversation(contactConv(keyHex))}>
+                <MessageSquare className="size-4" /> Message
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={!online || !!busy} onClick={() => void setFlags(contact.flags ^ ContactFlag.Favourite)}>
+              <Star className={fav ? 'size-4 fill-warning text-warning' : 'size-4'} /> {fav ? 'Favorite' : 'Add to favorites'}
+            </Button>
+            {hasLocation(contact.lat, contact.lon) && (
+              <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ view: 'map', detailKey: keyHex })}>
+                <MapPin className="size-4" /> Map
+              </Button>
+            )}
+          </div>
+
+          {pings.length > 0 && <PingList pings={pings} direct={contact.outPathLen === 0xff} use24h={use24h} />}
+
+          <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-sm">
+            <Field label="Public key">
+              <button
+                className="flex items-center gap-1.5 text-left font-mono text-xs break-all hover:underline"
+                onClick={() => {
+                  void navigator.clipboard.writeText(keyHex)
+                  toast.success('Public key copied')
+                }}
+              >
+                {keyHex}
+                <Copy className="size-3 shrink-0" />
+              </button>
+            </Field>
+            {contact.type === AdvType.Repeater && (
+              <Field label="Path prefix">
+                <span className="font-mono text-xs">{keyHex.slice(0, clashes.size * 2)}</span>
+                {clash && <ClashNote clash={clash} keyHex={keyHex} />}
+              </Field>
+            )}
+            <Field label="Route">
+              {hopLabel(contact.outPathLen)}
+              {splitPath(contact.outPathLen, contact.outPath).length > 0 && (
+                <span className="block font-mono text-xs text-muted-foreground">{formatPath(contact.outPathLen, contact.outPath)}</span>
+              )}
+              {hasStoredRoute(contact) && (
+                <button className="block text-xs text-primary hover:underline" onClick={() => showRoute(contactRoute(contact))}>
+                  Show on map
+                </button>
+              )}
+            </Field>
+            <Field label="Last heard">{relativeTime(lastHeard ?? 0)}</Field>
+            <Field label="Last advert">{contact.lastAdvert ? new Date(contact.lastAdvert * 1000).toLocaleString() : 'Never'}</Field>
+            {hasLocation(contact.lat, contact.lon) && <Field label="Location">{formatCoord(contact.lat, contact.lon)}</Field>}
+          </dl>
+
+          <Separator />
+          <NotesSection keyHex={keyHex} radioName={contact.name} type={contact.type} />
+
+          <Separator />
+          <section className="space-y-2">
+            <h3 className="text-sm font-medium">Routing</h3>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!online || !!busy}
+                onClick={() =>
+                  void run('Path discovery', async () => {
+                    const r = await requireClient().discoverPath(contact.publicKey)
+                    await refreshContact(contact.publicKey)
+                    toast.success('Path found', {
+                      description: `Out: ${formatPath(r.outPathLen, r.outPath)}. Back: ${formatPath(r.inPathLen, r.inPath)}.`,
+                    })
+                  })
+                }
+              >
+                {busy === 'Path discovery' && <Loader2 className="size-4 animate-spin" />}
+                Discover path
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!online || !!busy || (contact.type !== AdvType.Repeater && splitPath(contact.outPathLen, contact.outPath).length === 0)}
+                onClick={() =>
+                  void run('Trace', async () => {
+                    const { path, hashSize } = roundTrip(contact)
+                    setTrace(await requireClient().tracePath(path, hashSize))
+                  })
+                }
+              >
+                {busy === 'Trace' && <Loader2 className="size-4 animate-spin" />}
+                Trace route
+              </Button>
+              <Button size="sm" variant="outline" disabled={!online || !!busy} onClick={() => setPathOpen(true)}>
+                Set path…
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!online || !!busy || contact.outPathLen === 0xff}
+                onClick={() =>
+                  void run('Reset path', async () => {
+                    await requireClient().resetPath(contact.publicKey)
+                    await refreshContact(contact.publicKey)
+                    toast.success('Path reset: next message will flood')
+                  })
+                }
+              >
+                Reset path
+              </Button>
+            </div>
+            {trace && <TraceTable trace={trace} title={`Trace to ${name}`} />}
+          </section>
+
+          <Separator />
+          <section className="space-y-2">
+            <h3 className="text-sm font-medium">Telemetry</h3>
             <Button
               size="sm"
               variant="outline"
               disabled={!online || !!busy}
               onClick={() =>
-                void run('Path discovery', async () => {
-                  const r = await requireClient().discoverPath(contact.publicKey)
-                  await refreshContact(contact.publicKey)
-                  toast.success('Path found', {
-                    description: `Out: ${formatPath(r.outPathLen, r.outPath)}. Back: ${formatPath(r.inPathLen, r.inPath)}.`,
-                  })
-                })
+                void run('Telemetry', async () => setTelemetry(await requestTelemetry(contact)))
               }
             >
-              {busy === 'Path discovery' && <Loader2 className="size-4 animate-spin" />}
-              Discover path
+              {busy === 'Telemetry' && <Loader2 className="size-4 animate-spin" />}
+              Request telemetry
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!online || !!busy || (contact.type !== AdvType.Repeater && splitPath(contact.outPathLen, contact.outPath).length === 0)}
-              onClick={() =>
-                void run('Trace', async () => {
-                  const { path, hashSize } = roundTrip(contact)
-                  setTrace(await requireClient().tracePath(path, hashSize))
-                })
-              }
-            >
-              {busy === 'Trace' && <Loader2 className="size-4 animate-spin" />}
-              Trace route
+            {telemetry && <LppTable values={telemetry} />}
+            {contact.type === AdvType.Chat && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-xs text-muted-foreground">
+                  What this contact may request from you (used when telemetry is set to "per contact" in Settings):
+                </p>
+                {(
+                  [
+                    [ContactFlag.TelemBase, 'Battery and basics'],
+                    [ContactFlag.TelemLocation, 'Location'],
+                    [ContactFlag.TelemEnvironment, 'Environment sensors'],
+                  ] as const
+                ).map(([bit, label]) => (
+                  <label key={bit} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={(contact.flags & bit) !== 0}
+                      disabled={!online || !!busy}
+                      onCheckedChange={() => void setFlags(contact.flags ^ bit)}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <Separator />
+          <TelemetryHistory contact={contact} keyHex={keyHex} name={name} />
+
+          <Separator />
+          <TrackingSection contactKey={keyHex} name={name} />
+
+          <Separator />
+          <section className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setShareOpen(true)}>
+              Share…
             </Button>
-            <Button size="sm" variant="outline" disabled={!online || !!busy} onClick={() => setPathOpen(true)}>
-              Set path…
+            {blocked ? (
+              <Button size="sm" variant="outline" onClick={() => unblock(blockId(blocked))}>
+                Unblock
+              </Button>
+            ) : (
+              <Button size="sm" variant="outline" className="text-destructive" onClick={() => blockContact(contact)}>
+                <Ban className="size-4" /> Block
+              </Button>
+            )}
+            <Button size="sm" variant="outline" className="text-destructive" disabled={!online} onClick={() => setConfirmRemove(true)}>
+              Remove contact
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!online || !!busy || contact.outPathLen === 0xff}
-              onClick={() =>
-                void run('Reset path', async () => {
-                  await requireClient().resetPath(contact.publicKey)
-                  await refreshContact(contact.publicKey)
-                  toast.success('Path reset: next message will flood')
-                })
-              }
-            >
-              Reset path
-            </Button>
+          </section>
+        </div>
+        {page && (
+          <div className="border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:flex md:min-h-0 md:flex-col md:overflow-y-auto md:border-t-0 md:p-6">
+            <RemotePanel contact={contact} fill />
           </div>
-          {trace && <TraceTable trace={trace} title={`Trace to ${name}`} />}
-        </section>
-
-        <Separator />
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium">Telemetry</h3>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!online || !!busy}
-            onClick={() =>
-              void run('Telemetry', async () => setTelemetry(await requestTelemetry(contact)))
-            }
-          >
-            {busy === 'Telemetry' && <Loader2 className="size-4 animate-spin" />}
-            Request telemetry
-          </Button>
-          {telemetry && <LppTable values={telemetry} />}
-          {contact.type === AdvType.Chat && (
-            <div className="space-y-1.5 pt-1">
-              <p className="text-xs text-muted-foreground">
-                What this contact may request from you (used when telemetry is set to "per contact" in Settings):
-              </p>
-              {(
-                [
-                  [ContactFlag.TelemBase, 'Battery and basics'],
-                  [ContactFlag.TelemLocation, 'Location'],
-                  [ContactFlag.TelemEnvironment, 'Environment sensors'],
-                ] as const
-              ).map(([bit, label]) => (
-                <label key={bit} className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={(contact.flags & bit) !== 0}
-                    disabled={!online || !!busy}
-                    onCheckedChange={() => void setFlags(contact.flags ^ bit)}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <Separator />
-        <TelemetryHistory contact={contact} keyHex={keyHex} name={name} />
-
-        <Separator />
-        <TrackingSection contactKey={keyHex} name={name} />
-
-        {isRemote && (
-          <>
-            <Separator />
-            <RemotePanel contact={contact} />
-          </>
         )}
-
-        <Separator />
-        <section className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setShareOpen(true)}>
-            Share…
-          </Button>
-          {blocked ? (
-            <Button size="sm" variant="outline" onClick={() => unblock(blockId(blocked))}>
-              Unblock
-            </Button>
-          ) : (
-            <Button size="sm" variant="outline" className="text-destructive" onClick={() => blockContact(contact)}>
-              <Ban className="size-4" /> Block
-            </Button>
-          )}
-          <Button size="sm" variant="outline" className="text-destructive" disabled={!online} onClick={() => setConfirmRemove(true)}>
-            Remove contact
-          </Button>
-        </section>
       </div>
 
       <ShareContactDialog contact={shareOpen ? contact : null} onOpenChange={setShareOpen} />

@@ -17,11 +17,18 @@ import { requestTelemetry } from '@/lib/telemetry'
 import { batteryPercent, formatDuration, relativeTime } from '@/lib/format'
 import { useMesh } from '@/store/mesh'
 import { contactName, useNotes } from '@/store/notes'
+import { cn } from '@/lib/utils'
 import { LoginForm } from './LoginForm'
 import { LppTable } from '../contacts/ContactDetail'
 
-/** Remote management for repeaters, room servers and sensors (after login). */
-export function RemotePanel({ contact }: { contact: Contact }) {
+/** The tab last opened, so the next node opens on it too (on Console, say, when that's what you've been using). */
+let lastTab = 'status'
+
+/**
+ * Remote management for repeaters, room servers and sensors (after login). With `fill` it takes the height of its
+ * container beside the node's details (tablet width and up): the console grows to fit, and the other tabs scroll inside it.
+ */
+export function RemotePanel({ contact, fill = false }: { contact: Contact; fill?: boolean }) {
   const keyHex = toHex(contact.publicKey)
   const login = useMesh((s) => s.logins[keyHex])
   const online = useMesh((s) => s.status === 'connected')
@@ -29,7 +36,7 @@ export function RemotePanel({ contact }: { contact: Contact }) {
   if (!online) return <p className="text-sm text-muted-foreground">Connect a radio to manage this node.</p>
   if (!login) {
     return (
-      <section className="space-y-2">
+      <section className={cn('space-y-2', fill && 'max-w-sm')}>
         <h3 className="text-sm font-medium">Remote management</h3>
         <LoginForm
           contact={contact}
@@ -39,8 +46,10 @@ export function RemotePanel({ contact }: { contact: Contact }) {
     )
   }
 
+  const tab = !login.isAdmin && (lastTab === 'console' || lastTab === 'acl') ? 'status' : lastTab
+  const pane = cn('pt-2', fill && 'md:min-h-0 md:overflow-y-auto')
   return (
-    <section className="space-y-3">
+    <section className={cn('space-y-3', fill && 'md:flex md:min-h-0 md:flex-1 md:flex-col')}>
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Remote management</h3>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -50,7 +59,7 @@ export function RemotePanel({ contact }: { contact: Contact }) {
           </Button>
         </div>
       </div>
-      <Tabs defaultValue="status">
+      <Tabs defaultValue={tab} onValueChange={(v) => (lastTab = v)} className={cn(fill && 'md:min-h-0 md:flex-1')}>
         <TabsList className="gap-4">
           <TabsTrigger value="status">Status</TabsTrigger>
           <TabsTrigger value="neighbours">Neighbours</TabsTrigger>
@@ -58,22 +67,22 @@ export function RemotePanel({ contact }: { contact: Contact }) {
           {login.isAdmin && <TabsTrigger value="console">Console</TabsTrigger>}
           {login.isAdmin && <TabsTrigger value="acl">Access</TabsTrigger>}
         </TabsList>
-        <TabsContent value="status" className="pt-2">
+        <TabsContent value="status" className={pane}>
           <StatusTab contact={contact} />
         </TabsContent>
-        <TabsContent value="neighbours" className="pt-2">
+        <TabsContent value="neighbours" className={pane}>
           <NeighboursTab contact={contact} />
         </TabsContent>
-        <TabsContent value="telemetry" className="pt-2">
+        <TabsContent value="telemetry" className={pane}>
           <TelemetryTab contact={contact} />
         </TabsContent>
         {login.isAdmin && (
-          <TabsContent value="console" className="pt-2">
-            <ConsoleTab contact={contact} />
+          <TabsContent value="console" className={cn('pt-2', fill && 'md:flex md:min-h-0 md:flex-col')}>
+            <ConsoleTab contact={contact} fill={fill} />
           </TabsContent>
         )}
         {login.isAdmin && (
-          <TabsContent value="acl" className="pt-2">
+          <TabsContent value="acl" className={pane}>
             <AclTab contact={contact} />
           </TabsContent>
         )}
@@ -234,13 +243,14 @@ function AclTab({ contact }: { contact: Contact }) {
 
 const QUICK = ['ver', 'clock', 'get radio', 'get name', 'neighbors', 'advert']
 
-function ConsoleTab({ contact }: { contact: Contact }) {
+function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
   const deviceKey = useMesh((s) => s.deviceKey)!
   const convKey = cliConv(toHex(contact.publicKey))
   const [cmd, setCmd] = useState('')
   const history = useRef<string[]>([])
   const histIdx = useRef(-1)
-  const end = useRef<HTMLDivElement>(null)
+  const log = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const lines =
     useLiveQuery(
       () =>
@@ -254,9 +264,15 @@ function ConsoleTab({ contact }: { contact: Contact }) {
       [deviceKey, convKey],
     ) ?? []
 
-  // Braces matter: newer Chromium returns a Promise from scrollIntoView, and React would call it as a clean-up function.
+  // Ready to type when the console sits beside the details. Not when it's further down the page: focusing it would
+  // scroll past them, and on a phone open the keyboard.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' })
+    if (fill && matchMedia('(min-width: 768px)').matches) input.current?.focus({ preventScroll: true })
+  }, [fill])
+
+  // Scroll the log itself, not the page around it, so new replies never pull the rest of the details out of view.
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [lines.length])
 
   async function run(c: string) {
@@ -273,15 +289,14 @@ function ConsoleTab({ contact }: { contact: Contact }) {
   }
 
   return (
-    <div className="space-y-2">
-      <div className="h-56 overflow-y-auto rounded-md border bg-muted p-2 font-mono text-xs">
+    <div className={cn('space-y-2', fill && 'md:flex md:min-h-0 md:flex-1 md:flex-col')}>
+      <div ref={log} className={cn('h-56 overflow-y-auto rounded-md border bg-muted p-2 font-mono text-xs', fill && 'md:h-auto md:min-h-56 md:flex-1')}>
         {lines.length === 0 && <p className="text-muted-foreground">Replies from the node appear here. Try "ver".</p>}
         {lines.map((l) => (
           <div key={l.id} className="break-words whitespace-pre-wrap">
             {l.direction === 'out' ? <span className="text-primary">&gt; {l.text}</span> : <span>{l.text}</span>}
           </div>
         ))}
-        <div ref={end} />
       </div>
       <form
         className="flex gap-2"
@@ -302,6 +317,7 @@ function ConsoleTab({ contact }: { contact: Contact }) {
               setCmd(histIdx.current === -1 ? '' : history.current[histIdx.current])
             }
           }}
+          ref={input}
           placeholder="Command"
           className="h-8 font-mono text-xs"
         />
