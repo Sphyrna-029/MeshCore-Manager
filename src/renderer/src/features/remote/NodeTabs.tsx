@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Loader2, SendHorizontal } from 'lucide-react'
@@ -9,35 +9,103 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { db } from '@/lib/db'
 import { toHex, bytesEqual } from '@/lib/meshcore/bytes'
 import { AdvType } from '@/lib/meshcore/constants'
-import type { LppValue } from '@/lib/meshcore/lpp'
 import type { Contact, Neighbour, RepeaterStatus } from '@/lib/meshcore/types'
 import { cliConv, errorText, requireClient, sendMessage } from '@/lib/session'
 import { logoutFrom, roleName } from '@/lib/remote'
-import { requestTelemetry } from '@/lib/telemetry'
 import { batteryPercent, formatDuration, relativeTime } from '@/lib/format'
 import { useMesh } from '@/store/mesh'
 import { contactName, useNotes } from '@/store/notes'
 import { cn } from '@/lib/utils'
 import { LoginForm } from './LoginForm'
-import { LppTable } from '../contacts/ContactDetail'
+
+const TABS = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'status', label: 'Status' },
+  { value: 'neighbours', label: 'Neighbours' },
+  { value: 'telemetry', label: 'Telemetry' },
+  { value: 'console', label: 'Console' },
+  { value: 'access', label: 'Access' },
+] as const
+type Tab = (typeof TABS)[number]['value']
 
 /** The tab last opened, so the next node opens on it too (on Console, say, when that's what you've been using). */
-let lastTab = 'status'
+let lastTab: Tab = 'overview'
 
 /**
- * Remote management for repeaters, room servers and sensors (after login). With `fill` it takes the height of its
- * container beside the node's details (tablet width and up): the console grows to fit, and the other tabs scroll inside it.
+ * A repeater, room server or sensor as a page: a row of tabs across the content area, each using all of it. Overview
+ * and Telemetry come from the contact's details; the rest are remote management, behind a login.
  */
-export function RemotePanel({ contact, fill = false }: { contact: Contact; fill?: boolean }) {
-  const keyHex = toHex(contact.publicKey)
-  const login = useMesh((s) => s.logins[keyHex])
-  const online = useMesh((s) => s.status === 'connected')
+export function NodeTabs({ contact, overview, telemetry }: { contact: Contact; overview: ReactNode; telemetry: ReactNode }) {
+  const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
+  const [tab, setTab] = useState<Tab>(lastTab)
+  const pane = 'min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6'
 
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={(v) => {
+        lastTab = v as Tab
+        setTab(v as Tab)
+      }}
+      className="min-h-0 flex-1 gap-0"
+    >
+      <div className="tab-rule flex items-end gap-4 px-4 pt-3 md:px-6">
+        <TabsList className="min-w-0 flex-1 overflow-x-auto pointer-coarse:[scrollbar-width:none]">
+          {TABS.map((t) => (
+            <TabsTrigger key={t.value} value={t.value}>
+              {t.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {login && (
+          // No taller than the tabs, so logging in doesn't shift them.
+          <div className="hidden shrink-0 items-center gap-1 pb-1.5 text-xs text-muted-foreground sm:flex">
+            Logged in as {roleName(login).toLowerCase()}, {relativeTime(login.at)}
+            <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => void logoutFrom(contact)}>
+              Log out
+            </Button>
+          </div>
+        )}
+      </div>
+      <TabsContent value="overview" className={pane}>
+        {overview}
+      </TabsContent>
+      <TabsContent value="status" className={pane}>
+        <Gate contact={contact} what="see its status">
+          <StatusTab contact={contact} />
+        </Gate>
+      </TabsContent>
+      <TabsContent value="neighbours" className={pane}>
+        <Gate contact={contact} what="see which nodes it hears directly">
+          <NeighboursTab contact={contact} />
+        </Gate>
+      </TabsContent>
+      <TabsContent value="telemetry" className={pane}>
+        {telemetry}
+      </TabsContent>
+      <TabsContent value="console" className={cn(pane, 'flex flex-col')}>
+        <Gate contact={contact} admin what="use its console">
+          <ConsoleTab contact={contact} />
+        </Gate>
+      </TabsContent>
+      <TabsContent value="access" className={pane}>
+        <Gate contact={contact} admin what="see who has access">
+          <AclTab contact={contact} />
+        </Gate>
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+/** Shows a management tab once you're logged in (as admin, for `admin`), and a login form until then. */
+function Gate({ contact, admin = false, what, children }: { contact: Contact; admin?: boolean; what: string; children: ReactNode }) {
+  const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
+  const online = useMesh((s) => s.status === 'connected')
   if (!online) return <p className="text-sm text-muted-foreground">Connect a radio to manage this node.</p>
   if (!login) {
     return (
-      <section className={cn('space-y-2', fill && 'max-w-sm')}>
-        <h3 className="text-sm font-medium">Remote management</h3>
+      <section className="max-w-sm space-y-3">
+        <p className="text-sm">Log in{admin ? ' with the admin password' : ''} to {what}.</p>
         <LoginForm
           contact={contact}
           hint={contact.type === AdvType.Room ? 'Room password. Leave blank for guest access.' : 'Admin or guest password set on the node.'}
@@ -45,50 +113,19 @@ export function RemotePanel({ contact, fill = false }: { contact: Contact; fill?
       </section>
     )
   }
-
-  const tab = !login.isAdmin && (lastTab === 'console' || lastTab === 'acl') ? 'status' : lastTab
-  const pane = cn('pt-2', fill && 'md:min-h-0 md:overflow-y-auto')
-  return (
-    <section className={cn('space-y-3', fill && 'md:flex md:min-h-0 md:flex-1 md:flex-col')}>
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-medium">Remote management</h3>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {roleName(login)} · {relativeTime(login.at)}
-          <Button size="sm" variant="ghost" className="h-7" onClick={() => void logoutFrom(contact)}>
-            Log out
-          </Button>
-        </div>
-      </div>
-      <Tabs defaultValue={tab} onValueChange={(v) => (lastTab = v)} className={cn(fill && 'md:min-h-0 md:flex-1')}>
-        <TabsList className="gap-4">
-          <TabsTrigger value="status">Status</TabsTrigger>
-          <TabsTrigger value="neighbours">Neighbours</TabsTrigger>
-          <TabsTrigger value="telemetry">Telemetry</TabsTrigger>
-          {login.isAdmin && <TabsTrigger value="console">Console</TabsTrigger>}
-          {login.isAdmin && <TabsTrigger value="acl">Access</TabsTrigger>}
-        </TabsList>
-        <TabsContent value="status" className={pane}>
-          <StatusTab contact={contact} />
-        </TabsContent>
-        <TabsContent value="neighbours" className={pane}>
-          <NeighboursTab contact={contact} />
-        </TabsContent>
-        <TabsContent value="telemetry" className={pane}>
-          <TelemetryTab contact={contact} />
-        </TabsContent>
-        {login.isAdmin && (
-          <TabsContent value="console" className={cn('pt-2', fill && 'md:flex md:min-h-0 md:flex-col')}>
-            <ConsoleTab contact={contact} fill={fill} />
-          </TabsContent>
-        )}
-        {login.isAdmin && (
-          <TabsContent value="acl" className={pane}>
-            <AclTab contact={contact} />
-          </TabsContent>
-        )}
-      </Tabs>
-    </section>
-  )
+  if (admin && !login.isAdmin) {
+    return (
+      <section className="max-w-sm space-y-3">
+        <p className="text-sm">
+          You're logged in as {roleName(login).toLowerCase()}. Log in with the admin password to {what}.
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void logoutFrom(contact)}>
+          Log out
+        </Button>
+      </section>
+    )
+  }
+  return <>{children}</>
 }
 
 function useRemote<T>(fn: () => Promise<T>) {
@@ -141,19 +178,18 @@ function StatusTab({ contact }: { contact: Contact }) {
       ]
     : []
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <LoadBar busy={busy} error={error} onLoad={() => void load()} label="Refresh status" />
       {data && (
-        <table className="w-full text-sm">
-          <tbody>
-            {rows.map(([k, v]) => (
-              <tr key={k} className="border-b last:border-b-0">
-                <td className="py-1.5 text-muted-foreground">{k}</td>
-                <td className="py-1.5 text-right font-mono text-xs">{v}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        // Down the columns, so related pairs (RX / TX, flood / direct) stay together as the page gets wider.
+        <dl className="gap-x-12 text-sm md:columns-2 xl:columns-3">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex break-inside-avoid items-baseline justify-between gap-4 border-b py-1.5">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd className="font-mono text-xs">{v}</dd>
+            </div>
+          ))}
+        </dl>
       )}
     </div>
   )
@@ -170,7 +206,7 @@ function NeighboursTab({ contact }: { contact: Contact }) {
     return c && contactName(c, notes)
   }
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <LoadBar busy={busy} error={error} onLoad={() => void load()} label={data ? 'Refresh' : 'Load neighbours'} />
       {data && (
         <>
@@ -178,12 +214,19 @@ function NeighboursTab({ contact }: { contact: Contact }) {
             {data.total} heard directly, strongest first. Needs repeater firmware 1.9 or newer.
           </p>
           <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr className="border-b">
+                <th className="py-1.5 text-left font-medium">Node</th>
+                <th className="py-1.5 text-left font-medium">Key prefix</th>
+                <th className="py-1.5 text-right font-medium">Last heard</th>
+                <th className="py-1.5 pl-3 text-right font-medium">SNR</th>
+              </tr>
+            </thead>
             <tbody>
               {data.neighbours.map((n) => (
                 <tr key={toHex(n.pubKeyPrefix)} className="border-b last:border-b-0">
-                  <td className="py-1.5">
-                    {nameFor(n.pubKeyPrefix) ?? <span className="font-mono text-xs">{toHex(n.pubKeyPrefix)}</span>}
-                  </td>
+                  <td className="py-1.5">{nameFor(n.pubKeyPrefix) ?? <span className="text-muted-foreground">Unknown</span>}</td>
+                  <td className="py-1.5 font-mono text-xs text-muted-foreground">{toHex(n.pubKeyPrefix)}</td>
                   <td className="py-1.5 text-right text-xs text-muted-foreground">{relativeTime(Date.now() - n.heardSecondsAgo * 1000)}</td>
                   <td className="py-1.5 pl-3 text-right font-mono text-xs">{n.snr.toFixed(1)} dB</td>
                 </tr>
@@ -192,16 +235,6 @@ function NeighboursTab({ contact }: { contact: Contact }) {
           </table>
         </>
       )}
-    </div>
-  )
-}
-
-function TelemetryTab({ contact }: { contact: Contact }) {
-  const { data, busy, error, load } = useRemote<LppValue[]>(() => requestTelemetry(contact))
-  return (
-    <div className="space-y-2">
-      <LoadBar busy={busy} error={error} onLoad={() => void load()} label={data ? 'Refresh' : 'Request telemetry'} />
-      {data && <LppTable values={data} />}
     </div>
   )
 }
@@ -216,18 +249,22 @@ function AclTab({ contact }: { contact: Contact }) {
   const { data, busy, error, load } = useRemote(() => requireClient().getAccessList(contact.publicKey))
   const roles = ['Guest', 'Read only', 'Read/write', 'Admin']
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <LoadBar busy={busy} error={error} onLoad={() => void load()} label={data ? 'Refresh' : 'Load access list'} />
       {data && (
         <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="border-b">
+              <th className="py-1.5 text-left font-medium">Node</th>
+              <th className="py-1.5 text-left font-medium">Key prefix</th>
+              <th className="py-1.5 text-right font-medium">Role</th>
+            </tr>
+          </thead>
           <tbody>
             {data.map((e) => (
               <tr key={toHex(e.pubKeyPrefix)} className="border-b last:border-b-0">
-                <td className="py-1.5">
-                  {nameOf(e.pubKeyPrefix) ?? (
-                    <span className="font-mono text-xs">{toHex(e.pubKeyPrefix)}</span>
-                  )}
-                </td>
+                <td className="py-1.5">{nameOf(e.pubKeyPrefix) ?? <span className="text-muted-foreground">Unknown</span>}</td>
+                <td className="py-1.5 font-mono text-xs text-muted-foreground">{toHex(e.pubKeyPrefix)}</td>
                 <td className="py-1.5 text-right text-muted-foreground">{roles[e.permissions & 3]}</td>
               </tr>
             ))}
@@ -243,7 +280,8 @@ function AclTab({ contact }: { contact: Contact }) {
 
 const QUICK = ['ver', 'clock', 'get radio', 'get name', 'neighbors', 'advert']
 
-function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
+/** The node's command line, filling the tab: the log grows, the command box stays at the bottom. */
+function ConsoleTab({ contact }: { contact: Contact }) {
   const deviceKey = useMesh((s) => s.deviceKey)!
   const convKey = cliConv(toHex(contact.publicKey))
   const [cmd, setCmd] = useState('')
@@ -264,13 +302,12 @@ function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
       [deviceKey, convKey],
     ) ?? []
 
-  // Ready to type when the console sits beside the details. Not when it's further down the page: focusing it would
-  // scroll past them, and on a phone open the keyboard.
+  // Ready to type. Not on a phone, where focusing would open the keyboard before you've asked for it.
   useEffect(() => {
-    if (fill && matchMedia('(min-width: 768px)').matches) input.current?.focus({ preventScroll: true })
-  }, [fill])
+    if (matchMedia('(min-width: 768px)').matches) input.current?.focus({ preventScroll: true })
+  }, [])
 
-  // Scroll the log itself, not the page around it, so new replies never pull the rest of the details out of view.
+  // Scroll the log itself, not the page around it.
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [lines.length])
@@ -289,8 +326,8 @@ function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
   }
 
   return (
-    <div className={cn('space-y-2', fill && 'md:flex md:min-h-0 md:flex-1 md:flex-col')}>
-      <div ref={log} className={cn('h-56 overflow-y-auto rounded-md border bg-muted p-2 font-mono text-xs', fill && 'md:h-auto md:min-h-56 md:flex-1')}>
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div ref={log} className="min-h-56 flex-1 overflow-y-auto rounded-md border bg-muted p-3 font-mono text-xs">
         {lines.length === 0 && <p className="text-muted-foreground">Replies from the node appear here. Try "ver".</p>}
         {lines.map((l) => (
           <div key={l.id} className="break-words whitespace-pre-wrap">
@@ -306,6 +343,7 @@ function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
         }}
       >
         <Input
+          ref={input}
           value={cmd}
           onChange={(e) => setCmd(e.target.value)}
           onKeyDown={(e) => {
@@ -317,8 +355,8 @@ function ConsoleTab({ contact, fill }: { contact: Contact; fill: boolean }) {
               setCmd(histIdx.current === -1 ? '' : history.current[histIdx.current])
             }
           }}
-          ref={input}
           placeholder="Command"
+          aria-label="Command"
           className="h-8 font-mono text-xs"
         />
         <Button type="submit" size="icon" className="size-8" aria-label="Run">

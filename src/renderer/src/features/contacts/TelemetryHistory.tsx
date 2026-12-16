@@ -30,7 +30,8 @@ const RANGES = [
 type RangeId = (typeof RANGES)[number]['value']
 
 /** Chart geometry, in CSS pixels: the plot is drawn at the width it is shown, so text stays its real size. */
-const PLOT_H = 64
+/** Plot height: short in a side panel, taller across a page, so a wide chart doesn't flatten its line. */
+const plotHeight = (width: number) => Math.round(Math.min(140, Math.max(64, width / 9)))
 const PAD = { l: 44, r: 8, t: 10, b: 6 }
 const AXIS_H = 18
 /** The newest rows the table shows; the CSV has the rest. */
@@ -251,6 +252,7 @@ function SeriesChart({
   use24h: boolean
 }) {
   const plotW = Math.max(40, width - PAD.l - PAD.r)
+  const PLOT_H = plotHeight(width)
   const height = PAD.t + PLOT_H + PAD.b + (axis ? AXIS_H : 0)
 
   const geo = useMemo(() => {
@@ -269,7 +271,7 @@ function SeriesChart({
     const lone = runs.filter((r) => r.length === 1).map((r) => r[0])
     const times = s.points.map((p) => p.at)
     return { y, X, Y, lines, lone, times, min, max }
-  }, [s, t0, t1, plotW])
+  }, [s, t0, t1, plotW, PLOT_H])
 
   const time = useMemo(() => {
     const { ticks, days } = timeTicks(t0, t1, Math.max(2, Math.floor(plotW / 64)))
