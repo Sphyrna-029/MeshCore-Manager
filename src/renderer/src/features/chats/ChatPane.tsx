@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ArrowDown, Ban, Bell, BellOff, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
@@ -102,20 +102,60 @@ export function ChatPane({ convKey }: { convKey: string }) {
     return () => window.removeEventListener('focus', onFocus)
   }, [convKey])
 
-  // Stick to the bottom when new messages arrive, unless the user scrolled up.
+  // While the view is at the bottom it follows the newest message. Scrolling up stops that until you scroll back down.
+  // A message you send always brings you back down; a new search starts at its newest match.
+  const oldest = filtered[0]
+  const newest = filtered.at(-1)
+  const shown = useRef<{ oldest?: number; newest?: number; search: string }>({ search })
+  /** The top message when older history was asked for, and how far below the top of the view it was. */
+  const anchor = useRef<{ id: number; offset: number } | null>(null)
   useLayoutEffect(() => {
     const el = scroller.current
+    const prev = shown.current
+    shown.current = { oldest: oldest?.id, newest: newest?.id, search }
     if (!el) return
-    if (atBottom.current) el.scrollTop = el.scrollHeight
-    else setShowJump(true)
-  }, [filtered.length])
+    const searched = search !== prev.search
+    const added = newest?.id !== prev.newest
+    if (searched || added) anchor.current = null
+    if (searched || (added && newest?.direction === 'out')) atBottom.current = true
+    // Older history loaded above: keep the message you were reading where it was.
+    const keep = anchor.current
+    if (keep && oldest?.id !== prev.oldest) {
+      anchor.current = null
+      const at = document.getElementById(`msg-${keep.id}`)
+      if (at) el.scrollTop += offsetIn(el, at) - keep.offset
+      return
+    }
+    if (!searched && !added) return
+    if (atBottom.current) {
+      el.scrollTop = el.scrollHeight
+      setShowJump(false)
+    } else if (added && newest) setShowJump(true)
+  }, [oldest, newest, search])
+
+  // Pictures loading, bubbles growing (relays heard, delivery state), the composer growing or the window resizing all
+  // change heights without a new message. Stay at the bottom through those too.
+  const follow = useCallback((list: HTMLDivElement | null) => {
+    const el = list?.parentElement
+    if (!list || !el) return
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(list)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
     if (atBottom.current) setShowJump(false)
-    if (el.scrollTop < 40 && messages.length >= limit) setLimit((l) => l + PAGE)
+    if (el.scrollTop < 40 && messages.length >= limit && !anchor.current) {
+      const top = filtered[0]?.id !== undefined ? document.getElementById(`msg-${filtered[0].id}`) : null
+      if (top) anchor.current = { id: filtered[0].id!, offset: offsetIn(el, top) }
+      setLimit((l) => l + PAGE)
+    }
   }
 
   const jump = () => {
@@ -266,38 +306,40 @@ export function ChatPane({ convKey }: { convKey: string }) {
       )}
 
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto py-4">
-          {filtered.length === 0 && (
-            <p className="mt-10 text-center text-sm text-muted-foreground">
-              {search ? 'No messages match.' : info.kind === 'channel' ? 'No messages in this channel yet.' : 'No messages yet. Say hello.'}
-            </p>
-          )}
-          {filtered.map((m, i) => {
-            const prev = filtered[i - 1]
-            const day = formatDay(m.receivedAt)
-            const newDay = day !== lastDay
-            lastDay = day
-            const showName =
-              newDay ||
-              !prev ||
-              prev.direction !== m.direction ||
-              prev.senderName !== m.senderName ||
-              // Nameless senders can't be told apart, so their messages are never run together as one person's.
-              (isGroup && m.direction === 'in' && isNameless(m.senderName)) ||
-              m.receivedAt - prev.receivedAt > GROUP_GAP_MS
-            return (
-              <Fragment key={m.id}>
-                {newDay && (
-                  <div className="my-3 flex items-center gap-3 px-4 text-xs text-muted-foreground">
-                    <div className="h-px flex-1 bg-border" />
-                    {day}
-                    <div className="h-px flex-1 bg-border" />
-                  </div>
-                )}
-                <MessageBubble m={m} showName={showName} isGroup={isGroup} isPublic={info.isPublic} selfName={selfName} highlight={search || undefined} />
-              </Fragment>
-            )
-          })}
+        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+          <div ref={follow} className="py-4">
+            {filtered.length === 0 && (
+              <p className="mt-10 text-center text-sm text-muted-foreground">
+                {search ? 'No messages match.' : info.kind === 'channel' ? 'No messages in this channel yet.' : 'No messages yet. Say hello.'}
+              </p>
+            )}
+            {filtered.map((m, i) => {
+              const prev = filtered[i - 1]
+              const day = formatDay(m.receivedAt)
+              const newDay = day !== lastDay
+              lastDay = day
+              const showName =
+                newDay ||
+                !prev ||
+                prev.direction !== m.direction ||
+                prev.senderName !== m.senderName ||
+                // Nameless senders can't be told apart, so their messages are never run together as one person's.
+                (isGroup && m.direction === 'in' && isNameless(m.senderName)) ||
+                m.receivedAt - prev.receivedAt > GROUP_GAP_MS
+              return (
+                <Fragment key={m.id}>
+                  {newDay && (
+                    <div className="my-3 flex items-center gap-3 px-4 text-xs text-muted-foreground">
+                      <div className="h-px flex-1 bg-border" />
+                      {day}
+                      <div className="h-px flex-1 bg-border" />
+                    </div>
+                  )}
+                  <MessageBubble m={m} showName={showName} isGroup={isGroup} isPublic={info.isPublic} selfName={selfName} highlight={search || undefined} />
+                </Fragment>
+              )
+            })}
+          </div>
         </div>
         {showJump && (
           <Button size="sm" variant="outline" className="absolute right-4 bottom-3 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" onClick={jump}>
@@ -347,6 +389,9 @@ export function ChatPane({ convKey }: { convKey: string }) {
     </div>
   )
 }
+
+/** How far below the top of the scrolled view an element is. */
+const offsetIn = (view: HTMLElement, el: HTMLElement) => el.getBoundingClientRect().top - view.getBoundingClientRect().top
 
 function BlockedBar({ entry }: { entry: BlockedNode }) {
   return (
