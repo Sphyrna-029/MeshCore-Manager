@@ -3,7 +3,7 @@
  * Pure functions, so the chart only draws.
  */
 import type { SensorValue, TelemetryReading } from './db'
-import { lppDecimals, lppLabel, lppUnit, SELF_CHANNEL, type LppValue } from './meshcore/lpp'
+import { lppDecimals, lppLabel, lppLabels, lppUnit, SELF_CHANNEL, type LppValue } from './meshcore/lpp'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -41,7 +41,8 @@ export interface Series {
 
 /**
  * Readings, oldest first, as one series per channel and type. Sensors come first (by channel), then the node's own
- * values (battery, chip temperature). A reply with the same channel and type twice keeps the first.
+ * values (battery, chip temperature). A reply with the same channel and type twice keeps the first. A label names the
+ * channel only when another channel measures the same thing.
  */
 export function toSeries(readings: TelemetryReading[]): Series[] {
   const byId = new Map<string, Series>()
@@ -57,7 +58,9 @@ export function toSeries(readings: TelemetryReading[]): Series[] {
     }
   }
   const order = (s: Series) => (s.channel === SELF_CHANNEL ? Number.MAX_SAFE_INTEGER : s.channel)
-  return [...byId.values()].sort((a, b) => order(a) - order(b) || a.type - b.type)
+  const series = [...byId.values()].sort((a, b) => order(a) - order(b) || a.type - b.type)
+  lppLabels(series).forEach((label, i) => (series[i].label = label))
+  return series
 }
 
 export const formatValue = (s: Pick<Series, 'decimals' | 'unit'>, v: number) => `${v.toFixed(s.decimals)}${s.unit ? ` ${s.unit}` : ''}`

@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { AdvType, AdvTypeName, ContactFlag } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { formatPath, hopLabel, parsePathString, splitPath } from '@/lib/meshcore/path'
-import { formatLppValue, lppLabel, type LppValue } from '@/lib/meshcore/lpp'
+import { formatLppValue, lppLabels, type LppValue } from '@/lib/meshcore/lpp'
 import type { Contact, TraceResult } from '@/lib/meshcore/types'
 import { contactConv, errorText, refreshContact, refreshContacts, requireClient } from '@/lib/session'
 import { contactUri } from '@/lib/uri'
@@ -661,12 +661,13 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function LppTable({ values }: { values: LppValue[] }) {
   if (values.length === 0) return <p className="text-sm text-muted-foreground">No telemetry values returned.</p>
+  const labels = lppLabels(values)
   return (
     <table className="w-full text-sm">
       <tbody>
         {values.map((v, i) => (
           <tr key={i} className="border-b last:border-b-0">
-            <td className="py-1.5 text-muted-foreground">{lppLabel(v.channel, v.type)}</td>
+            <td className="py-1.5 text-muted-foreground">{labels[i]}</td>
             <td className="py-1.5 text-right font-mono text-xs">{formatLppValue(v)}</td>
           </tr>
         ))}

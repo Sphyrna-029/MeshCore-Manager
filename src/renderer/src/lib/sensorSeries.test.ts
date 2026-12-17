@@ -45,14 +45,19 @@ describe('series', () => {
         { channel: 2, type: 103, value: 18.4 },
       ]),
     ])
-    expect(series.map((s) => s.label)).toEqual([
-      'Temperature (ch 2)',
-      'Humidity (ch 2)',
-      'Pressure (ch 3)',
-      'Chip temperature',
-      'Battery voltage',
-    ])
+    expect(series.map((s) => s.label)).toEqual(['Temperature', 'Humidity', 'Pressure', 'Chip temperature', 'Battery voltage'])
     expect(series[0]).toMatchObject({ unit: '°C', decimals: 1 })
+  })
+
+  it('names the channel only where two channels measure the same thing', () => {
+    const series = toSeries([
+      reading(1000, [
+        { channel: 2, type: 103, value: 18.4 },
+        { channel: 3, type: 103, value: 4.2 },
+        { channel: 3, type: 104, value: 80 },
+      ]),
+    ])
+    expect(series.map((s) => s.label)).toEqual(['Temperature (ch 2)', 'Temperature (ch 3)', 'Humidity'])
   })
 
   it('gives each series the readings that had it, oldest first', () => {
@@ -154,7 +159,7 @@ describe('CSV', () => {
       reading(Date.UTC(2026, 11, 16, 1, 30), [{ channel: 1, type: 116, value: 4.071 }]),
     ]
     expect(toCsv(readings, toSeries(readings))).toBe(
-      'time,Temperature (ch 2) [°C],Battery voltage [V]\n' +
+      'time,Temperature [°C],Battery voltage [V]\n' +
         '2026-12-16T01:00:00.000Z,18.4,4.08\n' +
         '2026-12-16T01:30:00.000Z,,4.07\n',
     )

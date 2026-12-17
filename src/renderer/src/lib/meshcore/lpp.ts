@@ -89,11 +89,19 @@ export function decodeLpp(bytes: Uint8Array): LppValue[] {
 export const SELF_CHANNEL = 1
 
 /** What a value measures. On the node's own channel the voltage is its battery, and the temperature its chip's. */
-export function lppLabel(channel: number, type: number): string {
+export function lppLabel(channel: number, type: number, withChannel = channel > SELF_CHANNEL): string {
   if (channel === SELF_CHANNEL && type === 116) return 'Battery voltage'
   if (channel === SELF_CHANNEL && type === 103) return 'Chip temperature'
   const name = SPECS[type]?.name ?? `Type ${type}`
-  return channel > SELF_CHANNEL ? `${name} (ch ${channel})` : name
+  return withChannel ? `${name} (ch ${channel})` : name
+}
+
+/** Labels for a set of values, naming the channel only where two channels measure the same thing. */
+export function lppLabels(values: ReadonlyArray<{ channel: number; type: number }>): string[] {
+  const names = values.map((v) => lppLabel(v.channel, v.type, false))
+  const channels = new Map<string, Set<number>>()
+  names.forEach((n, i) => channels.set(n, (channels.get(n) ?? new Set()).add(values[i].channel)))
+  return names.map((n, i) => (channels.get(n)!.size > 1 ? lppLabel(values[i].channel, values[i].type, true) : n))
 }
 
 export const lppUnit = (type: number) => SPECS[type]?.unit ?? ''
