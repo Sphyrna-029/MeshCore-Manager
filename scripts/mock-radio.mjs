@@ -98,10 +98,11 @@ const contact = (name, type, seed, first, path, loc, advAgo) => ({
 
 const contacts = [
   // Walks a loop around town (see walkerAt): her adverts and telemetry carry where she is, for node tracking.
-  { ...contact('Alice', 1, 'alice', 0xa1, [0x3a], { lat: -36.8705, lon: 174.7762 }, 120), moving: true },
+  // Alice and Harbour flood with 2-byte path hashes; everyone else with 1 byte.
+  { ...contact('Alice', 1, 'alice', 0xa1, [0x3a], { lat: -36.8705, lon: 174.7762 }, 120), moving: true, hashMode: 1 },
   contact('Bob', 1, 'bob', 0xb0, null, { lat: -36.9021, lon: 174.8203 }, 1800),
   contact('Ridge Repeater', 2, 'ridge', 0x3a, [], { lat: -36.9104, lon: 174.6931 }, 300),
-  contact('Harbour Repeater', 2, 'harbour', 0x7c, [0x3a], { lat: -36.8402, lon: 174.8115 }, 900),
+  { ...contact('Harbour Repeater', 2, 'harbour', 0x7c, [0x3a], { lat: -36.8402, lon: 174.8115 }, 900), hashMode: 1 },
   contact('Town Room', 3, 'room', 0x52, [0x3a], { lat: -36.8521, lon: 174.7645 }, 3600),
   contact('Weather Station', 4, 'weather', 0xe7, [0x9d, 0x7c], { lat: -36.7932, lon: 174.7511 }, 7200),
   // Shares Ridge's one-byte prefix, far to the south-east: routes through 3a are ambiguous.
@@ -116,6 +117,13 @@ const contacts = [
   { ...contact('Visitor', 1, 'visitor', 0x2e, [0x3a], null, 86400 * 12), stale: true },
 ]
 const byPrefix = (p) => contacts.find((c) => c.publicKey.subarray(0, p.length).equals(p))
+// A node floods with its own path hash size: each repeater that relays the packet adds that many bytes of its key.
+const hashSize = (c) => (c.hashMode ?? 0) + 1
+const pathLenOf = (hops, size) => ((size - 1) << 6) | hops
+const widePath = (hops, size) => Buffer.concat(hops.map((h) => (byPrefix(Buffer.of(h))?.publicKey ?? Buffer.alloc(32, h)).subarray(0, size)))
+// The radio keeps the path of the last advert heard from each node, from before the app connected too.
+const advertHops = (c) => (c.outPathLen === 0xff ? [0x3a, 0x7c] : [...c.outPath].reverse())
+for (const c of contacts) if (!c.stale) c.advertPath = { pathLen: pathLenOf(advertHops(c).length, hashSize(c)), path: widePath(advertHops(c), hashSize(c)) }
 const discoverable = contact('Carol', 1, 'carol', 0xc4, [0x7c], { lat: -36.8811, lon: 174.7408 }, 0)
 
 const PUBLIC_SECRET = Buffer.from('8b3387e9c5cdea6ac9e5edbaa115cd72', 'hex')
@@ -153,7 +161,8 @@ function advertPacket(c, hops) {
   const p = w().bytes(c.publicKey).u32(now()).bytes(Buffer.alloc(64)).u8(flags)
   if (c.lat) p.i32(c.lat * 1e6).i32(c.lon * 1e6)
   p.str(c.name)
-  return w().u8((4 << 2) | 1).u8(hops.length).bytes(hops).bytes(p.get()).get()
+  const size = hashSize(c)
+  return w().u8((4 << 2) | 1).u8(pathLenOf(hops.length, size)).bytes(widePath(hops, size)).bytes(p.get()).get()
 }
 
 // ---------------------------------------------------------------------------
@@ -258,11 +267,12 @@ const server = net.createServer((sock) => {
   const echoes = (packets) => packets.slice(1).forEach((p, i) => later(900 * (i + 1), () => rx(p, 2 + Math.random() * 6)))
   const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()]) => {
     const payload = Buffer.concat([Buffer.of(self.publicKey[0], from.publicKey[0]), crypto.randomBytes(2 + 32)])
-    const packets = copies.map((hops) => w().u8((2 << 2) | 1).u8(hops.length).bytes(hops).bytes(payload).get())
+    const size = hashSize(from)
+    const packets = copies.map((hops) => w().u8((2 << 2) | 1).u8(pathLenOf(hops.length, size)).bytes(widePath(hops, size)).bytes(payload).get())
     rx(packets[0])
     echoes(packets)
     queue.push(w().u8(Resp.ContactMsgRecvV3).i8(7.5 * 4).u16(0).bytes(from.publicKey.subarray(0, 6))
-      .u8(copies[0].length).u8(txtType).u32(now()).str(text).get())
+      .u8(pathLenOf(copies[0].length, size)).u8(txtType).u32(now()).str(text).get())
     send(Buffer.of(Push.MsgWaiting))
   }
   const queueChannel = (idx, sender, text, copies = [[0x3a]]) => {
@@ -284,9 +294,10 @@ const server = net.createServer((sock) => {
       noise = Math.max(-120, Math.min(-100, noise + (Math.random() - 0.5) * 3))
       const live = contacts.filter((x) => !x.stale)
       const c = live[Math.floor(Math.random() * live.length)]
-      const hops = c.outPathLen === 0xff ? [0x3a, 0x7c] : [...c.outPath].reverse()
+      const hops = advertHops(c)
       if (c.moving) Object.assign(c, walkerAt(Date.now()))
       rx(advertPacket(c, hops))
+      c.advertPath = { pathLen: pathLenOf(hops.length, hashSize(c)), path: widePath(hops, hashSize(c)) }
       c.lastAdvert = now()
       send(w().u8(Push.Advert).bytes(c.publicKey).get())
       stats.recv++
@@ -575,8 +586,8 @@ const server = net.createServer((sock) => {
       }
       case Cmd.GetAdvertPath: {
         const c = byPrefix(f.subarray(2, 34))
-        if (!c) return send(err(ERR_NOT_FOUND))
-        return send(w().u8(Resp.AdvertPath).u32(c.lastAdvert).u8(c.outPathLen === 0xff ? 0 : c.outPathLen).bytes(c.outPath).get())
+        if (!c?.advertPath) return send(err(ERR_NOT_FOUND))
+        return send(w().u8(Resp.AdvertPath).u32(c.lastAdvert).u8(c.advertPath.pathLen).bytes(c.advertPath.path).get())
       }
       case Cmd.SignStart:
         return send(w().u8(Resp.SignStart).u8(0).u32(8192).get())

@@ -1,10 +1,10 @@
 import { toast } from 'sonner'
 import { MeshCoreClient, MeshCoreError, nowSecs } from './meshcore/client'
 import { bytesEqual, fromHex, toHex, utf8 } from './meshcore/bytes'
-import { AdvType, MAX_TEXT_LEN, OUT_PATH_UNKNOWN, PayloadType, Push, TxtType } from './meshcore/constants'
+import { AdvType, MAX_TEXT_LEN, OUT_PATH_UNKNOWN, PayloadType, Push, RouteType, TxtType } from './meshcore/constants'
 import { channelHash, decryptGroupPayload, parseGroupText, splitSender } from './meshcore/crypto'
 import { decodePacket, type DecodedPacket } from './meshcore/packet'
-import { pathHashCount } from './meshcore/path'
+import { pathHashCount, pathHashSize } from './meshcore/path'
 import type { Frame } from './meshcore/codec'
 import type { ChannelInfo, Contact, ContactMessage, ChannelMessage } from './meshcore/types'
 import type { Transport } from './meshcore/transports/transport'
@@ -17,6 +17,7 @@ import { useSettings, type LastConnection } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { displayName, senderName as shownSender, UNKNOWN_SENDER } from '@/store/notes'
 import { isBlockedKey, isBlockedSender } from '@/store/blocks'
+import { notePathHash } from '@/store/pathHash'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -432,8 +433,10 @@ async function onContactMessage(msg: ContactMessage) {
     }
   }
 
-  // A message that came along a stored route arrives with an empty path, so only flooded ones carry their route.
+  // A message that came along a stored route arrives with an empty path, so only flooded ones carry their route, and the
+  // path hash size the sender floods with.
   const heard = msg.pathLen === OUT_PATH_UNKNOWN ? undefined : claimDirectPacket(msg.pubKeyPrefix, msg.pathLen)
+  if (contact && msg.pathLen !== OUT_PATH_UNKNOWN) notePathHash(key, pathHashSize(msg.pathLen), 'message')
   const stored: StoredMessage = {
     deviceKey,
     convKey,
@@ -564,6 +567,10 @@ async function onPush(frame: Frame) {
 
 function onRxLog(snr: number, rssi: number, raw: Uint8Array) {
   const packet = decodePacket(raw)
+  // A flooded advert's path is sized by the node that sent it. (A zero-hop advert's is empty, and says nothing.)
+  if (packet?.advert && (packet.routeType === RouteType.Flood || packet.routeType === RouteType.TransportFlood)) {
+    notePathHash(toHex(packet.advert.publicKey), pathHashSize(packet.pathLen), 'advert')
+  }
   let note: string | undefined
   let sender: string | undefined
   let channel: string | undefined

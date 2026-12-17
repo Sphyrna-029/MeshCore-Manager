@@ -23,7 +23,7 @@ import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import { AdvType, AdvTypeName, ContactFlag } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
-import { formatPath, hopLabel, parsePathString, splitPath } from '@/lib/meshcore/path'
+import { formatPath, hopLabel, parsePathString, pathHashSize, splitPath } from '@/lib/meshcore/path'
 import { formatLppValue, lppLabels, type LppValue } from '@/lib/meshcore/lpp'
 import type { Contact, TraceResult } from '@/lib/meshcore/types'
 import { contactConv, errorText, refreshContact, refreshContacts, requireClient } from '@/lib/session'
@@ -43,6 +43,7 @@ import { blockId } from '@/lib/blocks'
 import { blockContact, unblock, useBlockedKey } from '@/store/blocks'
 import { requestTelemetry } from '@/lib/telemetry'
 import { cn } from '@/lib/utils'
+import { notePathHash, usePathHash } from '@/store/pathHash'
 import { TelemetryHistory } from './TelemetryHistory'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
@@ -208,6 +209,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
           </button>
         )}
       </Field>
+      <PathHashField contact={contact} keyHex={keyHex} />
       <Field label="Last heard">{relativeTime(lastHeard ?? 0)}</Field>
       <Field label="Last advert">{contact.lastAdvert ? new Date(contact.lastAdvert * 1000).toLocaleString() : 'Never'}</Field>
       {hasLocation(contact.lat, contact.lon) && <Field label="Location">{formatCoord(contact.lat, contact.lon)}</Field>}
@@ -656,6 +658,53 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0">{children}</dd>
     </>
+  )
+}
+
+const byteCount = (n: number) => `${n} ${n === 1 ? 'byte' : 'bytes'}`
+
+/**
+ * The path hash size the node floods with, from the last flooded advert or message heard from it. On opening, the
+ * radio is asked for the path of the last advert it heard from the node, which covers adverts heard while the app was
+ * closed.
+ */
+function PathHashField({ contact, keyHex }: { contact: Contact; keyHex: string }) {
+  const seen = usePathHash((s) => s.nodes[keyHex])
+  const online = useMesh((s) => s.status === 'connected')
+  const mine = useMesh((s) => s.deviceInfo?.pathHashMode)
+
+  useEffect(() => {
+    if (!online) return
+    requireClient()
+      .getAdvertPath(contact.publicKey)
+      .then(({ pathLen, recvTimestamp }) => {
+        // An empty path is a zero-hop advert, or a 1-byte one heard first hand: it doesn't say which.
+        if (pathLen === 0) return
+        const at = recvTimestamp * 1000
+        const plausible = at > Date.now() - 365 * 86_400_000 && at < Date.now() + 5 * 60_000
+        notePathHash(keyHex, pathHashSize(pathLen), 'advert', plausible ? at : 0)
+      })
+      .catch(() => {})
+  }, [online, keyHex]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ours = mine !== undefined && seen && mine + 1 !== seen.size ? ` Your radio uses ${byteCount(mine + 1)}.` : ''
+  return (
+    <Field label="Path hash size">
+      {seen ? (
+        <>
+          {byteCount(seen.size)}
+          <span className="block text-xs text-muted-foreground">
+            From {seen.from === 'advert' ? 'its last flooded advert' : 'a message it flooded'}
+            {seen.at ? `, ${relativeTime(seen.at)}` : ''}.{ours}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="text-muted-foreground">Not known yet</span>
+          <span className="block text-xs text-muted-foreground">Shown once it floods an advert or a message that reaches you.</span>
+        </>
+      )}
+    </Field>
   )
 }
 
