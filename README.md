@@ -9,6 +9,28 @@ Chromium-based browser. It connects over USB or Bluetooth; Wi-Fi radios need the
 Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is implemented from the firmware source in
 `src/renderer/src/lib/meshcore/`.
 
+## Screenshots
+
+**Coverage estimate** for a repeater over 3D terrain, with the nodes in reach counted by link quality:
+
+![A repeater's estimated coverage drawn over 3D terrain, with the coverage settings panel beside the map](docs/screenshots/coverage.png)
+
+**Link profile** between two points: terrain, trees and buildings, line of sight and the Fresnel zone, with the link
+margin and path loss:
+
+![A link profile between two points on the 3D map, with the elevation chart and link figures in the side panel](docs/screenshots/p2p_coverage.png)
+
+**Sensor telemetry** graphed over time, with gaps where no readings came in:
+
+![Telemetry graphs for a sensor node: voltage, current, power, energy and inputs over 24 hours](docs/screenshots/sensor_graph.png)
+
+**Contact cleanup** and **auto replies**:
+
+<p>
+  <img src="docs/screenshots/contact_manager.png" alt="The Clean up contacts dialog, listing contacts not heard for over 30 days to remove from the radio" width="55%">
+  <img src="docs/screenshots/auto-reply.png" alt="The New auto reply dialog, with a reply template, its placeholders and a preview" width="43%">
+</p>
+
 ## Features
 
 - **Connect** over USB serial, Bluetooth LE (PIN pairing) or Wi‑Fi/TCP, with auto-reconnect.
