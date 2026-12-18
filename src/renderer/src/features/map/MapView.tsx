@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useIsDark } from '@/hooks/useTheme'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { AdvType, AdvTypeName } from '@/lib/meshcore/constants'
-import { toHex } from '@/lib/meshcore/bytes'
+import type { Contact } from '@/lib/meshcore/types'
 import { contactConv, errorText, refreshSelf, requireClient } from '@/lib/session'
 import { formatClock, formatCoord, formatDay, hasLocation, relativeTime } from '@/lib/format'
 import { EARTH_RADIUS } from '@/lib/coverage/model'
@@ -39,6 +39,7 @@ import { TRAIL_MS, createTraffic, type TrafficLayer } from './traffic'
 import { selectChatMessage, setChatMap, useChatMap } from '@/store/chatMap'
 import { ChatMapButton, ChatMapPanel, bubbleText } from './ChatMapPanel'
 import { createChatBubbles } from './chatBubbles'
+import { createNodeMarks, type NodeMark, type NodeMarks } from './nodeMarks'
 import { useChatMapData } from './useChatMapData'
 import { ControlSlot, TurnButtons } from './TurnButtons'
 import { Legend, NodeFinder, NodeSheet, type NodePick } from './NodeFinder'
@@ -360,14 +361,12 @@ export function MapView() {
   const use24h = useSettings((s) => s.use24h)
   const notes = useNotes((s) => s.notes)
   const traffic = useRef<TrafficLayer | null>(null)
+  const nodeMarks = useRef<NodeMarks | null>(null)
 
-  const located = useMemo(
-    () => Object.values(contacts).filter((c) => hasLocation(c.lat, c.lon)).sort((a, b) => a.name.localeCompare(b.name)),
-    [contacts],
-  )
-  /** Heard advertising but not in contacts. Routes and traffic pass through these too, so they're drawn, hollow. */
-  const heardOnly = useMemo(
-    () => Object.values(discovered).map((d) => d.contact).filter((c) => hasLocation(c.lat, c.lon) && !contacts[toHex(c.publicKey)]),
+  const located = useMemo(() => Object.values(contacts).filter((c) => hasLocation(c.lat, c.lon)), [contacts])
+  /** Some node heard advertising but not in contacts is drawn (hollow), so the legend explains those. */
+  const anyHeard = useMemo(
+    () => Object.entries(discovered).some(([key, d]) => !contacts[key] && hasLocation(d.contact.lat, d.contact.lon)),
     [discovered, contacts],
   )
 
@@ -413,6 +412,7 @@ export function MapView() {
     const is3dNow = () => useCoverage.getState().view3d
     layers3d.current = { coverage: createCoverage3d(m, is3dNow, 'planning-line'), profile: createProfile3d(m, is3dNow, 'planning-points') }
     traffic.current = createTraffic(m)
+    nodeMarks.current = createNodeMarks(m, 'nodes')
     chatBubbles.current = createChatBubbles(m, selectChatMessage)
     m.on('contextmenu', (e) => setMenu({ x: e.point.x, y: e.point.y, lng: e.lngLat.lng, lat: e.lngLat.lat }))
     m.on('click', () => setMenu(null))
@@ -442,6 +442,8 @@ export function MapView() {
       traffic.current = null
       chatBubbles.current?.destroy()
       chatBubbles.current = null
+      nodeMarks.current?.destroy()
+      nodeMarks.current = null
       m.remove()
       map.current = null
       layers3d.current = null
@@ -459,24 +461,27 @@ export function MapView() {
     m.setStyle(offline ? offlineStyle(dark) : STYLE_URL(dark))
   }, [dark])
 
-  // Keep node data in sync; with estimates, nodes out of reach are dimmed.
+  // Keep the node markers in step: contacts, and nodes heard advertising but not added (routes and traffic pass through
+  // those too). A tracked node's trail stands in for its marker. With estimates, nodes out of reach are dimmed.
+  useEffect(() => {
+    const marks = nodeMarks.current
+    if (!marks || !ready) return
+    const estimating = sites.some((s) => s.result)
+    const siteKeys = new Set(sites.map((s) => s.key))
+    const next = new Map<string, NodeMark>()
+    const add = (key: string, c: Contact, heard: boolean) => {
+      if (!hasLocation(c.lat, c.lon)) return
+      const reach = !estimating || siteKeys.has(key) ? -1 : (linkTo(c.lat, c.lon, c.type, key)?.bars ?? 0)
+      next.set(key, { lon: c.lon, lat: c.lat, props: { key, name: displayName(key, c.name, notes), type: c.type, reach, heard } })
+    }
+    for (const [key, c] of Object.entries(contacts)) if (!tracks[key]?.length) add(key, c, false)
+    for (const [key, d] of Object.entries(discovered)) if (!contacts[key]) add(key, d.contact, true)
+    marks.set(next)
+  }, [contacts, discovered, ready, sites, notes, tracks])
+
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
-    const estimating = sites.some((s) => s.result)
-    ;(m.getSource('nodes') as GeoJSONSource | undefined)?.setData({
-      type: 'FeatureCollection',
-      features: [...located.filter((c) => !tracks[toHex(c.publicKey)]?.length), ...heardOnly].map((c) => {
-        const key = toHex(c.publicKey)
-        const isSite = sites.some((s) => s.key === key)
-        const reach = !estimating || isSite ? -1 : (linkTo(c.lat, c.lon, c.type, key)?.bars ?? 0)
-        return {
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [c.lon, c.lat] },
-          properties: { key, name: displayName(key, c.name, notes), type: c.type, reach, heard: !contacts[key] },
-        }
-      }),
-    })
     ;(m.getSource('self') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
       features:
@@ -484,14 +489,20 @@ export function MapView() {
           ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: [self.lon, self.lat] }, properties: { name: self.name } }]
           : [],
     })
-  }, [located, heardOnly, contacts, self, ready, sites, notes, tracks])
+  }, [self, ready])
 
-  // Tracks of followed nodes.
+  // Tracks of followed nodes. Contacts change with every advert heard, so they're only redrawn when a trail or the
+  // name on one changed.
+  const shownTracks = useRef<{ source?: GeoJSONSource; json?: string }>({})
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
+    const src = ready ? (map.current?.getSource('tracks') as GeoJSONSource | undefined) : undefined
+    if (!src) return
     const nameOf = (key: string) => displayName(key, contacts[key]?.name ?? '', notes) || `Node ${key.slice(0, 8)}`
-    ;(m.getSource('tracks') as GeoJSONSource | undefined)?.setData(trackFeatures(tracks, nameOf, (key) => contacts[key]?.type ?? AdvType.Chat))
+    const data = trackFeatures(tracks, nameOf, (key) => contacts[key]?.type ?? AdvType.Chat)
+    const json = JSON.stringify(data)
+    if (shownTracks.current.source === src && shownTracks.current.json === json) return
+    shownTracks.current = { source: src, json }
+    void src.setData(data)
   }, [tracks, contacts, notes, ready])
 
   // Coverage images, lines and planning marks.
@@ -751,7 +762,7 @@ export function MapView() {
       fg: cssVar('--foreground') || '#000',
     }
     const glyphs = !!m.getStyle().glyphs
-    m.addSource('nodes', { type: 'geojson', data: EMPTY })
+    m.addSource('nodes', { type: 'geojson', data: EMPTY, promoteId: 'key' })
     m.addSource('self', { type: 'geojson', data: EMPTY })
     m.addSource('coverage-lines', { type: 'geojson', data: EMPTY })
     m.addSource('planning', { type: 'geojson', data: EMPTY })
@@ -1321,7 +1332,7 @@ export function MapView() {
         )}
       </div>
       {turnSlot && map.current && createPortal(<TurnButtons map={map.current} />, turnSlot)}
-      {legendSlot && createPortal(<Legend heard={heardOnly.length > 0} className="rounded-md border bg-card px-2.5 py-1.5 text-xs text-muted-foreground" />, legendSlot)}
+      {legendSlot && createPortal(<Legend heard={anyHeard} className="rounded-md border bg-card px-2.5 py-1.5 text-xs text-muted-foreground" />, legendSlot)}
       {docked && (
         <aside
           ref={sheet}

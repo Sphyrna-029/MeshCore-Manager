@@ -89,11 +89,13 @@ export function useChatMapData(on: boolean, tracks: Record<string, TrackPoint[]>
       [on, deviceKey, convKey],
     ) ?? []
 
+  // Not worked out while chat is off the map: a busy mesh changes these every few seconds.
   const nodes = useMemo(() => {
     const all: Record<string, Contact> = {}
+    if (!on) return all
     for (const [k, d] of Object.entries(discovered)) all[k] = d.contact
     return Object.assign(all, contacts)
-  }, [contacts, discovered])
+  }, [on, contacts, discovered])
 
   const messages = useMemo(() => {
     if (!convKey) return []

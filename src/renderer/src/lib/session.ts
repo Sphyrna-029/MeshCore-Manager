@@ -354,7 +354,9 @@ export async function removeContacts(
 }
 
 function removeContactLocal(key: string) {
-  const { [key]: _gone, ...rest } = state().contacts
+  const { [key]: gone, ...rest } = state().contacts
+  // Every advert from a node that isn't a contact asks the radio for it and lands here: leave the list as it was.
+  if (!gone) return
   setState({ contacts: rest })
   void db.contacts.delete([state().deviceKey!, key])
 }

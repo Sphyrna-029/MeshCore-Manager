@@ -21,23 +21,27 @@ interface Row {
   type: number | 'self'
 }
 
-/** Nodes with a location matching `q`, this radio first. */
-function useRows(located: Contact[], q: string): Row[] {
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+/** Nodes with a location matching `q`, this radio first, then by name. Only worked out while the list is `open`. */
+function useRows(located: Contact[], q: string, open = true): Row[] {
   const self = useMesh((s) => s.selfInfo)
   const notes = useNotes((s) => s.notes)
   return useMemo(() => {
+    if (!open) return []
     const needle = q.trim().toLowerCase()
     const rows: Row[] = []
-    if (self && hasLocation(self.lat, self.lon) && (!needle || self.name.toLowerCase().includes(needle) || 'you'.startsWith(needle))) {
-      rows.push({ key: 'self', name: `${self.name} (you)`, type: 'self' })
-    }
     for (const c of located) {
       const key = toHex(c.publicKey)
       const name = displayName(key, c.name, notes)
       if (!needle || name.toLowerCase().includes(needle) || c.name.toLowerCase().includes(needle)) rows.push({ key, name, type: c.type })
     }
+    rows.sort((a, b) => byName.compare(a.name, b.name))
+    if (self && hasLocation(self.lat, self.lon) && (!needle || self.name.toLowerCase().includes(needle) || 'you'.startsWith(needle))) {
+      rows.unshift({ key: 'self', name: `${self.name} (you)`, type: 'self' })
+    }
     return rows
-  }, [located, q, notes, self])
+  }, [located, q, notes, self, open])
 }
 
 function NodeRows({ rows, active, onHover, onPick, className }: { rows: Row[]; active?: number; onHover?: (i: number) => void; onPick: NodePick; className?: string }) {
@@ -82,7 +86,7 @@ export function NodeFinder({ located, onPick }: { located: Contact[]; onPick: No
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const rows = useRows(located, q)
+  const rows = useRows(located, q, open)
   const at = Math.min(active, rows.length - 1)
 
   // Keep the highlighted row in view while arrowing through the list.
