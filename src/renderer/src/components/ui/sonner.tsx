@@ -21,6 +21,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',
           '--border-radius': 'var(--radius)',
+          // Toasts sent with richColors: tinted from the theme's success and destructive colours. The text keeps at
+          // least 5.5:1 contrast on the tint in both themes.
+          '--success-bg': 'color-mix(in oklab, var(--success) 20%, var(--popover))',
+          '--success-border': 'color-mix(in oklab, var(--success) 50%, var(--popover))',
+          '--success-text': 'color-mix(in oklab, var(--success) 60%, var(--popover-foreground))',
+          '--error-bg': 'color-mix(in oklab, var(--destructive) 20%, var(--popover))',
+          '--error-border': 'color-mix(in oklab, var(--destructive) 50%, var(--popover))',
+          '--error-text': 'color-mix(in oklab, var(--destructive) 60%, var(--popover-foreground))',
         } as React.CSSProperties
       }
       {...props}

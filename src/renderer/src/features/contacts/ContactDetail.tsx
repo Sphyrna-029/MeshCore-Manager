@@ -118,11 +118,14 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
       // On the page the list is on Overview, which may not be the tab open.
       if (page) {
         const snr = (v: number | undefined) => (v === undefined ? '–' : `${v.toFixed(1)} dB`)
-        toast.success(`Ping: ${(ms / 1000).toFixed(2)} s round trip`, { description: `SNR there ${snr(r.snrs[turnIndex])}, back ${snr(r.finalSnr)}.` })
+        toast.success(`Ping: ${(ms / 1000).toFixed(2)} s round trip`, {
+          description: `SNR there ${snr(r.snrs[turnIndex])}, back ${snr(r.finalSnr)}.`,
+          richColors: true,
+        })
       }
     } catch (e) {
       setPings((p) => [{ at, hops: turnIndex, error: errorText(e) }, ...p].slice(0, 5))
-      if (page) toast.error('Ping failed', { description: errorText(e) })
+      if (page) toast.error('Ping failed', { description: errorText(e), richColors: true })
     } finally {
       setBusy(null)
     }
