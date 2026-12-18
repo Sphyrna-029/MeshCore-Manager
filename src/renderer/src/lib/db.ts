@@ -40,6 +40,8 @@ export interface StoredMessage {
   mentionsMe?: boolean
   /** The message this one replied to, as shown on this computer. Over the air a reply is just text with an @mention. */
   replyTo?: ReplyRef
+  /** Sent by an auto reply rule. */
+  auto?: boolean
   dedupe: string
 }
 

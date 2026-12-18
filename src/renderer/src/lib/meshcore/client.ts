@@ -74,7 +74,7 @@ export class MeshCoreClient {
   private current: Pending | null = null
   private waiters = new Set<PushWaiter>()
   private listeners = new Set<Listener>()
-  private draining = false
+  private draining: Promise<void> | null = null
   private drainAgain = false
   private closed = false
 
@@ -490,12 +490,20 @@ export class MeshCoreClient {
   }
 
   /** Pull every queued message off the radio. Safe to call repeatedly; overlapping calls coalesce. */
-  async drainMessages(): Promise<void> {
+  /** Pulls every waiting message. Resolves once the radio has none left, also when a pull was already under way. */
+  drainMessages(): Promise<void> {
     if (this.draining) {
       this.drainAgain = true
-      return
+      return this.draining
     }
-    this.draining = true
+    const run = this.pullMessages().finally(() => {
+      if (this.draining === run) this.draining = null
+    })
+    this.draining = run
+    return run
+  }
+
+  private async pullMessages() {
     try {
       do {
         this.drainAgain = false
@@ -505,8 +513,6 @@ export class MeshCoreClient {
       } while (this.drainAgain && !this.closed)
     } catch (e) {
       if (!this.closed) console.warn('Message sync stopped', e)
-    } finally {
-      this.draining = false
     }
   }
 

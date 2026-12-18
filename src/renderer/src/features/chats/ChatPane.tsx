@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Ban, Bell, BellOff, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, Bot, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -33,12 +33,14 @@ import { logoutFrom, roleName } from '@/lib/remote'
 import { useMesh } from '@/store/mesh'
 import { isNameless } from '@/store/notes'
 import { useUi } from '@/store/ui'
+import { useAutoReplies } from '@/store/autoReplies'
 import { blockId, type BlockedNode } from '@/lib/blocks'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
 import { LoginForm } from '../remote/LoginForm'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
+import { AutoReplyDialog } from '../channels/AutoReplyDialog'
 
 const PAGE = 200
 const GROUP_GAP_MS = 5 * 60_000
@@ -56,6 +58,8 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const [search, setSearch] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
+  const [autoOpen, setAutoOpen] = useState(false)
+  const autoReplying = useAutoReplies((s) => s.rules.some((r) => r.conv === convKey && r.enabled))
   const [confirm, setConfirm] = useState<'clear' | 'remove' | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -250,6 +254,11 @@ export function ChatPane({ convKey }: { convKey: string }) {
             <Search className="size-4" />
           </Button>
         )}
+        {info.channel && autoReplying && (
+          <Button size="icon" variant="ghost" className="size-8" aria-label="Auto replies are on" title="Auto replies are on" onClick={() => setAutoOpen(true)}>
+            <Bot className="size-4" />
+          </Button>
+        )}
         <Button size="icon" variant="ghost" className="size-8" aria-label={conv?.muted ? 'Unmute' : 'Mute'} onClick={() => void toggleMute()}>
           {conv?.muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
         </Button>
@@ -268,6 +277,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             {isRoom && login && <DropdownMenuItem onClick={() => void logoutFrom(contact!)}>Log out of room</DropdownMenuItem>}
             {info.channel && (
               <>
+                <DropdownMenuItem onClick={() => setAutoOpen(true)}>Auto replies…</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setShareOpen(true)}>Share channel…</DropdownMenuItem>
                 <DropdownMenuItem disabled={!online} onClick={() => setRenameOpen(true)}>
                   Rename…
@@ -363,6 +373,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
         mentionNames={isGroup ? mentionNames : undefined}
       />
 
+      <AutoReplyDialog channel={autoOpen ? (info.channel ?? null) : null} onOpenChange={setAutoOpen} />
       <ShareChannelDialog channel={shareOpen ? (info.channel ?? null) : null} onOpenChange={setShareOpen} />
       <RenameChannelDialog channel={renameOpen ? (info.channel ?? null) : null} onOpenChange={setRenameOpen} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>

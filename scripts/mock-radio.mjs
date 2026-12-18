@@ -287,31 +287,37 @@ const server = net.createServer((sock) => {
   // packet, relayed along other paths, are heard a little later. A flooded packet's path lists the repeaters that
   // relayed it, nearest the sender first.
   const echoes = (packets) => packets.slice(1).forEach((p, i) => later(900 * (i + 1), () => rx(p, 2 + Math.random() * 6)))
-  const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()]) => {
+  // A message heard now is logged and announced. One from the backlog (`heardAgo` seconds ago, while the app was away)
+  // just waits in the queue.
+  const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()], heardAgo = 0) => {
     const payload = Buffer.concat([Buffer.of(self.publicKey[0], from.publicKey[0]), crypto.randomBytes(2 + 32)])
     const size = hashSize(from)
     const packets = copies.map((hops) => w().u8((2 << 2) | 1).u8(pathLenOf(hops.length, size)).bytes(widePath(hops, size)).bytes(payload).get())
-    rx(packets[0])
-    echoes(packets)
+    if (!heardAgo) rx(packets[0])
+    if (!heardAgo) echoes(packets)
     queue.push(w().u8(Resp.ContactMsgRecvV3).i8(7.5 * 4).u16(0).bytes(from.publicKey.subarray(0, 6))
-      .u8(pathLenOf(copies[0].length, size)).u8(txtType).u32(now()).str(text).get())
-    send(Buffer.of(Push.MsgWaiting))
+      .u8(pathLenOf(copies[0].length, size)).u8(txtType).u32(now() - heardAgo).str(text).get())
+    if (!heardAgo) send(Buffer.of(Push.MsgWaiting))
   }
-  const queueChannel = (idx, sender, text, copies = [[0x3a]]) => {
-    const ts = now()
+  const queueChannel = (idx, sender, text, copies = [[0x3a]], heardAgo = 0) => {
+    const ts = now() - heardAgo
     const packets = copies.map((hops) => groupPacket(channels[idx].secret, ts, sender, text, hops))
-    rx(packets[0])
-    echoes(packets)
+    if (!heardAgo) rx(packets[0])
+    if (!heardAgo) echoes(packets)
     queue.push(w().u8(Resp.ChannelMsgRecvV3).i8(6.25 * 4).u16(0).u8(idx).u8(copies[0].length).u8(0).u32(ts)
       .str(`${sender}: ${text}`).get())
-    send(Buffer.of(Push.MsgWaiting))
+    if (!heardAgo) send(Buffer.of(Push.MsgWaiting))
+  }
+
+  // Messages that came while the app was away: waiting in the queue when it starts a session, as on a real radio.
+  const queueBacklog = () => {
+    queueDm(contacts[0], 'Hey! Are you on the mesh today?', 0, [[0x3a]], 600)
+    queueChannel(0, 'Bob', 'Morning all 👋 anyone hearing the ridge repeater?', [[0x7c]], 420)
+    queueChannel(0, 'Alice', `@[${self.name}] can you hear me from town?`, [[0x3a]], 300)
   }
 
   // Background traffic once the app has started a session.
   const startTraffic = () => {
-    queueDm(contacts[0], 'Hey! Are you on the mesh today?', 0, [[0x3a], [0x7c]])
-    queueChannel(0, 'Bob', 'Morning all 👋 anyone hearing the ridge repeater?', [[0x7c], [0x9d, 0x3a], [0x7c, 0x3a]])
-    queueChannel(0, 'Alice', `@[${self.name}] can you hear me from town?`)
     every(5000, () => {
       noise = Math.max(-120, Math.min(-100, noise + (Math.random() - 0.5) * 3))
       const live = contacts.filter((x) => !x.stale)
@@ -652,6 +658,7 @@ const server = net.createServer((sock) => {
       }
       if (!started && frame[0] === Cmd.AppStart) {
         started = true
+        queueBacklog()
         later(1500, startTraffic)
       }
     }

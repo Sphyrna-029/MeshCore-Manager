@@ -18,6 +18,8 @@ import { useUi } from '@/store/ui'
 import { displayName, senderName as shownSender, UNKNOWN_SENDER } from '@/store/notes'
 import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 import { notePathHash } from '@/store/pathHash'
+import { useAutoReplies } from '@/store/autoReplies'
+import { pickRule, renderReply, ReplyLimiter, type Incoming } from './autoReply'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -47,6 +49,12 @@ let batteryTimer: ReturnType<typeof setInterval> | null = null
 let rxSeq = 0
 const ackWaiters = new Map<number, (rtt: number) => void>()
 const earlyAcks = new Map<number, number>()
+/**
+ * Set while the radio hands over the messages it kept while the app was away, as it does first thing on connecting.
+ * Auto replies leave those alone: they may be hours old.
+ */
+let backlog = false
+const replyLimiter = new ReplyLimiter()
 /** Our recent channel posts, for counting repeats heard in the RX log. */
 const recentOutgoing = new Map<string, { id: number; expires: number }>()
 
@@ -157,6 +165,7 @@ export async function connect(req: ConnectRequest): Promise<void> {
 
 async function startSession(t: Transport, mine: number) {
   const client = new MeshCoreClient(t)
+  backlog = true
   client.on((e) => {
     if (mine !== attempt) return
     switch (e.type) {
@@ -218,7 +227,9 @@ async function startSession(t: Transport, mine: number) {
     toast.error('Connected, but the initial sync did not finish', { description: errorText(e) })
   }
   setState({ status: 'connected' })
-  void client.drainMessages()
+  void client.drainMessages().finally(() => {
+    if (mine === attempt) backlog = false
+  })
 
   if (batteryTimer) clearInterval(batteryTimer)
   batteryTimer = setInterval(() => void refreshBattery().catch(() => {}), 60_000)
@@ -475,6 +486,7 @@ async function onContactMessage(msg: ContactMessage) {
 }
 
 async function onChannelMessage(msg: ChannelMessage) {
+  const live = !backlog
   const deviceKey = state().deviceKey
   if (!deviceKey) return
   const ch = state().channels.find((c) => c.index === msg.channelIdx)
@@ -508,6 +520,36 @@ async function onChannelMessage(msg: ChannelMessage) {
   if (heard) heard.messageId = id
   await bumpConversation(convKey, ch.name, `${name}: ${text}`, true, mentionsMe)
   notify(ch.name, `${shownSender(name)}: ${text}`, convKey, mentionsMe ? 'mention' : 'channel')
+  if (live && sender) {
+    const first = heard?.copies[0]
+    autoReply(convKey, id, {
+      sender,
+      text,
+      hops: msg.pathLen === OUT_PATH_UNKNOWN ? 0 : pathHashCount(msg.pathLen),
+      path: first ? (first.hops ? first.hops.split(',') : []) : null,
+      snr: msg.snr,
+      at: stored.receivedAt,
+      channel: ch.name,
+    })
+  }
+}
+
+/** Answers a channel message when one of the channel's rules matches it, after the rule's wait. */
+function autoReply(convKey: string, messageId: number, msg: Incoming) {
+  const selfName = state().selfInfo?.name ?? ''
+  if (!selfName || msg.sender === selfName) return
+  const rules = useAutoReplies.getState().rules.filter((r) => r.conv === convKey)
+  const rule = pickRule(rules, msg, selfName)
+  if (!rule || !replyLimiter.take(rule, msg.sender, Date.now())) return
+  setTimeout(() => {
+    // As the rule is now: turned off or changed while waiting.
+    const now = useAutoReplies.getState().rules.find((r) => r.id === rule.id)
+    if (!now?.enabled || state().status !== 'connected') return
+    const text = renderReply(now.response, msg, useSettings.getState().use24h, maxTextBytes(convKey))
+    if (!text) return
+    const replyTo = { id: messageId, sender: msg.sender, text: msg.text }
+    sendChannel(parseConv(convKey).id, text, replyTo, true).catch((e) => console.warn('Auto reply not sent', e))
+  }, rule.delay * 1000)
 }
 
 async function bumpConversation(convKey: string, title: string, preview: string, incoming: boolean, mention: boolean) {
@@ -708,7 +750,7 @@ export async function resend(id: number) {
   await sendMessage(m.convKey, m.text)
 }
 
-async function sendChannel(secretHex: string, text: string, replyTo?: ReplyRef) {
+async function sendChannel(secretHex: string, text: string, replyTo?: ReplyRef, auto = false) {
   const deviceKey = state().deviceKey!
   const client = requireClient()
   const ch = state().channels.find((c) => toHex(c.secret) === secretHex && !isEmptyChannel(c))
@@ -726,6 +768,7 @@ async function sendChannel(secretHex: string, text: string, replyTo?: ReplyRef) 
     status: 'sending',
     repeats: 0,
     replyTo,
+    auto: auto || undefined,
     dedupe: `${deviceKey}|${convKey}|${ts}|me|${fnv1a(text)}|${Math.random()}`,
   })
   if (id === null) return

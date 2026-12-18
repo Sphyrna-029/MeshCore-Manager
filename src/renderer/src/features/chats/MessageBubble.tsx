@@ -237,6 +237,12 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
               <span>SNR {m.snr.toFixed(1)}</span>
             </>
           )}
+          {out && m.auto && (
+            <>
+              <span aria-hidden>·</span>
+              <span>auto reply</span>
+            </>
+          )}
           {out && <Status m={m} onRelays={routable ? showOnMap : undefined} />}
         </div>
       </div>
