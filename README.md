@@ -11,20 +11,19 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 
 ## Screenshots
 
-**Coverage estimate** for a repeater over 3D terrain, with the nodes in reach counted by link quality:
+**Coverage estimate**
 
 ![A repeater's estimated coverage drawn over 3D terrain, with the coverage settings panel beside the map](docs/screenshots/coverage.png)
 
-**Link profile** between two points: terrain, trees and buildings, line of sight and the Fresnel zone, with the link
-margin and path loss:
+**Link profile**
 
 ![A link profile between two points on the 3D map, with the elevation chart and link figures in the side panel](docs/screenshots/p2p_coverage.png)
 
-**Sensor telemetry** graphed over time, with gaps where no readings came in:
+**Sensor telemetry**
 
 ![Telemetry graphs for a sensor node: voltage, current, power, energy and inputs over 24 hours](docs/screenshots/sensor_graph.png)
 
-**Contact cleanup** and **auto replies**:
+**Contact cleanup** and **auto replies**
 
 <p>
   <img src="docs/screenshots/contact_manager.png" alt="The Clean up contacts dialog, listing contacts not heard for over 30 days to remove from the radio" width="55%">
