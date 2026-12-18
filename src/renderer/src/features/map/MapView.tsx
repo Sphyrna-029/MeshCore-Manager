@@ -25,7 +25,7 @@ import { barsLabel } from './coverage/controls'
 import { createCoverage3d, createProfile3d } from './layers3d'
 import { RoutePanel } from './RoutePanel'
 import { hopNumbers, isPlaced, legLabel, linkQuality, routeLegs } from '@/lib/routes'
-import { contactRoute, hasStoredRoute, packetTrace, routeContext, showRoute, useRoute } from '@/store/route'
+import { contactRoute, hasStoredRoute, showRoute, traceOf, useRoute } from '@/store/route'
 import { setTraffic, useTraffic } from '@/store/traffic'
 import { displayName, useNotes } from '@/store/notes'
 import { clashesFor } from '@/store/clashes'
@@ -600,20 +600,19 @@ export function MapView() {
     const log = useMesh.getState().rxLog
     let last = log.length ? log[log.length - 1].id : 0
     const now = Date.now()
-    const ctx = routeContext()
     for (const item of log) {
       if (now - item.at >= TRAIL_MS) continue
-      const t = packetTrace(item, ctx)
+      const t = traceOf(item)
       if (t) layer.add(t, selfAt(), now - item.at)
     }
     const unsubscribe = useMesh.subscribe((s) => {
+      if (s.rxLog.at(-1)?.id === last) return
       const fresh = []
       for (let i = s.rxLog.length - 1; i >= 0 && s.rxLog[i].id > last; i--) fresh.unshift(s.rxLog[i])
       if (!fresh.length) return
       last = fresh[fresh.length - 1].id
-      const c = routeContext()
       for (const item of fresh) {
-        const t = packetTrace(item, c)
+        const t = traceOf(item)
         if (t) layer.add(t, selfAt())
       }
     })
@@ -795,7 +794,9 @@ export function MapView() {
       cssVar('--traffic-advert') || '#00b894',
       cssVar('--traffic-other') || '#f47230',
     ]
+    // The paths, and apart from them the packets' dots and arrival rings, which change far more often (see traffic.ts).
     m.addSource('traffic', { type: 'geojson', data: EMPTY })
+    m.addSource('traffic-dots', { type: 'geojson', data: EMPTY })
     // Solid where a leg is one link; dashed where it passes repeaters that can't be placed.
     for (const dashed of [false, true]) {
       m.addLayer({
@@ -972,7 +973,7 @@ export function MapView() {
     m.addLayer({
       id: 'traffic-rings',
       type: 'circle',
-      source: 'traffic',
+      source: 'traffic-dots',
       filter: ['==', ['get', 'role'], 'ring'],
       paint: {
         'circle-radius': ['get', 'radius'],
@@ -985,7 +986,7 @@ export function MapView() {
     m.addLayer({
       id: 'traffic-pulses',
       type: 'circle',
-      source: 'traffic',
+      source: 'traffic-dots',
       filter: ['==', ['get', 'role'], 'pulse'],
       paint: { 'circle-radius': 5, 'circle-color': trafficColor, 'circle-stroke-width': 2, 'circle-stroke-color': colors.bg },
     })

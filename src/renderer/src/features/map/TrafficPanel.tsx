@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Minus, PanelRightOpen, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatSnr } from '@/lib/routes'
 import { useMesh, type RxLogItem } from '@/store/mesh'
-import { packetRoute, packetTrace, routeContext, showRoute, type PacketTrace, type TrafficKind } from '@/store/route'
+import { packetRoute, showRoute, traceOf, type PacketTrace, type TrafficKind } from '@/store/route'
 import { useSettings } from '@/store/settings'
 import { setTraffic, setTrafficMin } from '@/store/traffic'
 
@@ -15,6 +15,7 @@ export const TRAFFIC_COLOR: Record<TrafficKind, string> = {
 const TRAFFIC_LABEL: Record<TrafficKind, string> = { message: 'Messages', advert: 'Adverts', other: 'Other' }
 const LIST_SIZE = 40
 const WINDOW_MS = 5 * 60_000
+
 
 function routeText(t: PacketTrace): string {
   if (t.path) {
@@ -75,6 +76,39 @@ export function TrafficButton() {
 }
 
 /** Packets your radio hears, newest first. Flooded ones open their route on the map. */
+/** One packet in the list. Rows already shown don't re-render as new packets come in. */
+const PacketRow = memo(function PacketRow({ t, clock }: { t: PacketTrace; clock: Intl.DateTimeFormat }) {
+  const open = () => {
+    const view = packetRoute(t)
+    if (view) showRoute(view)
+  }
+  return (
+    <li>
+      <button
+        disabled={!t.path}
+        onClick={open}
+        title={t.path ? 'Show route on map' : undefined}
+        className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 disabled:hover:bg-transparent"
+      >
+        <span className="mt-[7px]">
+          <Swatch kind={t.kind} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm">
+            {t.label}
+            {t.from && <span className="text-muted-foreground"> from {t.from}</span>}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">{routeText(t)}</span>
+        </span>
+        <span className="shrink-0 text-right font-mono text-xs">
+          <span className="block text-muted-foreground">{clock.format(t.at)}</span>
+          <span className="block">{formatSnr(t.snr)}</span>
+        </span>
+      </button>
+    </li>
+  )
+})
+
 export function TrafficPanel() {
   const log = useMesh((s) => s.rxLog)
   const online = useMesh((s) => s.status === 'connected')
@@ -91,16 +125,17 @@ export function TrafficPanel() {
   const shown = held ?? log
   const waiting = held ? log.filter((i) => i.id > (held[held.length - 1]?.id ?? 0)).length : 0
 
-  const recent = useMemo(() => {
-    const ctx = routeContext()
-    return shown
-      .slice(-LIST_SIZE)
-      .reverse()
-      .map((item) => packetTrace(item, ctx))
-      .filter((t): t is PacketTrace => !!t)
-  }, [shown])
+  const recent = useMemo(
+    () =>
+      shown
+        .slice(-LIST_SIZE)
+        .reverse()
+        .map(traceOf)
+        .filter((t): t is PacketTrace => !!t),
+    [shown],
+  )
   const lastFive = useRecentCount()
-  const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: !use24h })
+  const clock = useMemo(() => new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: !use24h }), [use24h])
 
   return (
     <section aria-label="Live traffic" className="space-y-4 p-4">
@@ -159,37 +194,9 @@ export function TrafficPanel() {
           onFocus={() => hold(pointer, true)}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && hold(pointer, false)}
         >
-          {recent.map((t) => {
-            const open = () => {
-              const view = packetRoute(t)
-              if (view) showRoute(view)
-            }
-            return (
-              <li key={t.id}>
-                <button
-                  disabled={!t.path}
-                  onClick={open}
-                  title={t.path ? 'Show route on map' : undefined}
-                  className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 disabled:hover:bg-transparent"
-                >
-                  <span className="mt-[7px]">
-                    <Swatch kind={t.kind} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm">
-                      {t.label}
-                      {t.from && <span className="text-muted-foreground"> from {t.from}</span>}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">{routeText(t)}</span>
-                  </span>
-                  <span className="shrink-0 text-right font-mono text-xs">
-                    <span className="block text-muted-foreground">{time(t.at)}</span>
-                    <span className="block">{formatSnr(t.snr)}</span>
-                  </span>
-                </button>
-              </li>
-            )
-          })}
+          {recent.map((t) => (
+            <PacketRow key={t.id} t={t} clock={clock} />
+          ))}
         </ol>
       )}
 

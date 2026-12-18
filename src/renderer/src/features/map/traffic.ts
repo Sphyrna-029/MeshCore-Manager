@@ -3,6 +3,11 @@
  * drawing its path behind it; the path then fades. A leg that passes repeaters which can't be placed is dashed, as it
  * isn't one link. A ring at your radio marks each arrival. Frames are only drawn
  * while something moves or fades, and with reduced motion the dots and rings are skipped.
+ *
+ * Every change is sent to the map's worker to be cut into tiles, and the map then redraws, so changes are kept few.
+ * The dots and rings move from their own small source, at most about 72 times a second: on a 144 Hz display that's every
+ * other frame, which the map can keep up with in 3D, where it couldn't with every frame. The paths are redrawn a few
+ * times a second.
  */
 import { MercatorCoordinate, type GeoJSONSource, type Map } from 'maplibre-gl'
 import type { Feature } from 'geojson'
@@ -14,8 +19,10 @@ const LEG_MS = 650
 const MAX_TRAVEL_MS = 3_200
 const RING_MS = 1_200
 const MAX_PACKETS = 250
-/** While only fading, redraw a few times a second rather than every frame. */
-const FADE_FRAME_MS = 200
+/** How often the paths are redrawn while a dot draws one, and while they only fade. */
+const TRAIL_FRAME_MS = 100
+const FADE_FRAME_MS = 250
+const DOT_RATE = 72
 
 type LngLat = [number, number]
 
@@ -46,36 +53,58 @@ function pointAlong(a: Anim, share: number): { at: LngLat; index: number } {
   return { at: [at.lng, at.lat], index: i }
 }
 
+/** The path from the sender to the point `share` of the way along it. */
+function along(a: Anim, share: number): LngLat[] {
+  const { at, index } = pointAlong(a, share)
+  return [...a.coords.slice(0, index), at]
+}
+
 export function createTraffic(map: Map) {
   let anims: Anim[] = []
   let raf = 0
-  let lastPaint = 0
+  let lastTrails = -Infinity
+  /** A packet came in or went since the paths were last drawn. */
+  let changed = false
+  let dotsShown = false
+  /** The display's frames a second, measured while packets move, and frames since the dots last moved. */
+  let rate = 60
+  let lastFrame = 0
+  let skipped = 0
 
-  function paint(now: number) {
+  function paintTrails(now: number) {
     const src = map.getSource('traffic') as GeoJSONSource | undefined
     if (!src) return
     const features: Feature[] = []
     for (const a of anims) {
+      if (a.coords.length < 2) continue
       const t = now - a.start
       const share = a.travel ? Math.min(1, t / a.travel) : 1
       const fade = t < a.travel ? 1 : Math.max(0, 1 - (t - a.travel) / TRAIL_MS)
-      if (a.coords.length > 1) {
-        // The legs travelled so far, the one under way ending at the dot, in runs of solid or dashed legs.
-        let pts = a.coords
-        if (share < 1) {
-          const { at, index } = pointAlong(a, share)
-          pts = [...a.coords.slice(0, index), at]
-          features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { kind: a.kind, role: 'pulse' } })
+      // The legs travelled so far, the one under way ending where the dot is now, in runs of solid or dashed legs.
+      const pts = share < 1 ? along(a, share) : a.coords
+      let run: LngLat[] = [pts[0]]
+      for (let k = 0; k < pts.length - 1; k++) {
+        run.push(pts[k + 1])
+        if (k === pts.length - 2 || a.gaps[k + 1] !== a.gaps[k]) {
+          const properties = { kind: a.kind, opacity: 0.85 * fade, dashed: a.gaps[k] }
+          features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties })
+          run = [pts[k + 1]]
         }
-        let run: LngLat[] = [pts[0]]
-        for (let k = 0; k < pts.length - 1; k++) {
-          run.push(pts[k + 1])
-          if (k === pts.length - 2 || a.gaps[k + 1] !== a.gaps[k]) {
-            const properties = { kind: a.kind, opacity: 0.85 * fade, dashed: a.gaps[k] }
-            features.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: run }, properties })
-            run = [pts[k + 1]]
-          }
-        }
+      }
+    }
+    void src.setData({ type: 'FeatureCollection', features })
+  }
+
+  /** The packets' dots and the rings at your radio. Returns whether any was drawn. */
+  function paintDots(now: number): boolean {
+    const src = map.getSource('traffic-dots') as GeoJSONSource | undefined
+    if (!src) return false
+    const features: Feature[] = []
+    for (const a of anims) {
+      const t = now - a.start
+      if (a.coords.length > 1 && t < a.travel) {
+        const at = pointAlong(a, t / a.travel).at
+        features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { kind: a.kind, role: 'pulse' } })
       }
       const since = t - a.travel
       if (a.heard && since >= 0 && since < RING_MS && !reducedMotion()) {
@@ -87,16 +116,28 @@ export function createTraffic(map: Map) {
         })
       }
     }
-    src.setData({ type: 'FeatureCollection', features })
+    if (features.length || dotsShown) void src.setData({ type: 'FeatureCollection', features })
+    return features.length > 0
   }
 
   function frame(now: number) {
     raf = 0
+    const dt = now - lastFrame
+    lastFrame = now
+    if (dt > 2 && dt < 50) rate += (1000 / dt - rate) * 0.1
+    const before = anims.length
     anims = anims.filter((a) => now - a.start - a.travel < TRAIL_MS)
-    const moving = anims.some((a) => now - a.start < a.travel + RING_MS)
-    if (moving || now - lastPaint >= FADE_FRAME_MS || !anims.length) {
-      paint(now)
-      lastPaint = now
+    if (anims.length !== before) changed = true
+    // Every nth frame, evenly, n being 1 up to 100 Hz or so, 2 at 120 to 165 Hz. Paths change on the same frames.
+    if (++skipped >= Math.max(1, Math.round(rate / DOT_RATE)) || !anims.length) {
+      skipped = 0
+      dotsShown = paintDots(now)
+      const drawing = anims.some((a) => now - a.start < a.travel)
+      if (changed || now - lastTrails >= (drawing ? TRAIL_FRAME_MS : FADE_FRAME_MS)) {
+        paintTrails(now)
+        lastTrails = now
+        changed = false
+      }
     }
     if (anims.length) raf = requestAnimationFrame(frame)
   }
@@ -133,12 +174,17 @@ export function createTraffic(map: Map) {
       const travel = ageMs || reducedMotion() || coords.length < 2 ? 0 : Math.min(MAX_TRAVEL_MS, (coords.length - 1) * LEG_MS)
       anims.push({ kind: trace.kind, coords, gaps, dist, heard: ageMs ? null : heard, start: performance.now() - ageMs, travel })
       if (anims.length > MAX_PACKETS) anims.splice(0, anims.length - MAX_PACKETS)
+      // One that doesn't travel (heard earlier, or with reduced motion) is drawn whole straight away.
+      if (!travel) changed = true
       if (!raf) raf = requestAnimationFrame(frame)
     },
     /** Shows nothing until the next packet. */
     clear() {
       anims = []
-      paint(performance.now())
+      const now = performance.now()
+      paintTrails(now)
+      dotsShown = true
+      dotsShown = paintDots(now)
     },
     destroy() {
       cancelAnimationFrame(raf)

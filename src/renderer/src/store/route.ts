@@ -9,7 +9,7 @@ import { LORA_SNR_LIMIT } from '@/lib/coverage/model'
 import { matchHop, resolvePath, type RouteNode, type RoutePath, type RouteView, type StopDraft } from '@/lib/routes'
 import { useMesh, type RxLogItem } from './mesh'
 import { useSettings } from './settings'
-import { displayName, senderName } from './notes'
+import { displayName, senderName, useNotes } from './notes'
 import { useUi } from './ui'
 
 /** The route shown on the map, and which of its paths (copies of a message) is highlighted. */
@@ -257,6 +257,26 @@ export function packetTrace(item: RxLogItem, ctx: RouteContext = context()): Pac
   // A one-byte guess at the sender that the route rules out was someone else.
   const ruledOut = path.stops[0].outOfRange && p.srcHash !== undefined
   return { ...base, from: ruledOut ? null : base.from, path, ahead: [] }
+}
+
+/**
+ * A packet's trace, worked out once. A busy mesh brings several packets a second, and the map and the traffic list
+ * each want the newest one traced (and the list all of its rows): traces and the node index they're worked out
+ * against are kept until the nodes change.
+ */
+let traced: { against: unknown[]; ctx?: RouteContext; traces: WeakMap<RxLogItem, PacketTrace | null> } = { against: [], traces: new WeakMap() }
+
+export function traceOf(item: RxLogItem): PacketTrace | null {
+  const { contacts, discovered, selfInfo } = useMesh.getState()
+  // Node names (nicknames too), places and your radio's settings go into a trace.
+  const against = [contacts, discovered, selfInfo, useNotes.getState().notes]
+  if (against.some((x, i) => x !== traced.against[i])) traced = { against, traces: new WeakMap() }
+  let t = traced.traces.get(item)
+  if (t === undefined) {
+    t = packetTrace(item, (traced.ctx ??= routeContext()))
+    traced.traces.set(item, t)
+  }
+  return t
 }
 
 export function packetRoute(t: PacketTrace): RouteView | null {
