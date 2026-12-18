@@ -9,6 +9,7 @@
 
 import net from 'node:net'
 import crypto from 'node:crypto'
+import { createRegionNode } from './region-firmware.mjs'
 
 const PORT = Number(process.argv[2] ?? 5000)
 
@@ -133,6 +134,26 @@ channels[0] = { name: 'Public', secret: PUBLIC_SECRET }
 channels[1] = { name: '#test', secret: sha256(Buffer.from('#test')).subarray(0, 16) }
 
 const logins = new Map() // keyHex -> admin bool
+
+// Each repeater's regions (flood scopes). Ridge has more than fit in one console reply; Summit runs firmware from before
+// regions; the rest start with none.
+const regionNodes = new Map([
+  ['Ridge Repeater', createRegionNode({
+    tree: [
+      ['nz', null, true], ['auckland', 'nz', true], ['north-shore', 'auckland', true], ['west-auckland', 'auckland', true],
+      ['south-auckland', 'auckland', true], ['east-auckland', 'auckland', true], ['central-auckland', 'auckland', true],
+      ['waiheke', 'auckland', false], ['waikato', 'nz', true], ['northland', 'nz', true], ['coromandel', 'nz', false],
+      ['au', null, false],
+    ],
+    home: 'auckland',
+    defaultScope: 'auckland',
+  })],
+  ['Harbour Repeater', createRegionNode({ tree: [['nz', null, true], ['auckland', 'nz', true]] })],
+])
+const regionsOf = (c) => {
+  if (!regionNodes.has(c.name)) regionNodes.set(c.name, createRegionNode())
+  return regionNodes.get(c.name)
+}
 let noise = -112
 const stats = { recv: 1840, sent: 233, sentFlood: 120, sentDirect: 113, recvFlood: 1530, recvDirect: 310, start: Date.now() }
 
@@ -227,8 +248,9 @@ function telemetry(c) {
   return lpp.get()
 }
 
-function cliReply(cmd) {
+function cliReply(cmd, node) {
   const c = cmd.trim()
+  if (node && /^region\b/.test(c) && node.name !== 'Summit Repeater') return regionsOf(node).command(c)
   if (c === 'ver') return 'v1.11.0-mock (Build: 13-Dec-2026)'
   if (c === 'clock') return `${new Date().toISOString().slice(11, 19)} - ${new Date().toISOString().slice(0, 10)} UTC`
   if (c === 'get radio') return `> ${self.freq},${self.bw},${self.sf},${self.cr}`
@@ -236,7 +258,7 @@ function cliReply(cmd) {
   if (c === 'neighbors') return 'd4a1b2c3d4e5:120:30\n7c11223344aa:45:12'
   if (c === 'advert') return 'OK - Advert sent'
   if (c.startsWith('set ')) return 'OK'
-  return `Unknown command: ${c}`
+  return 'Unknown command'
 }
 
 // ---------------------------------------------------------------------------
@@ -492,8 +514,14 @@ const server = net.createServer((sock) => {
         // Bob is far away: his first attempt is lost, the retry gets through.
         if (c.name === 'Bob' && attempt === 0) return
         later(600 + Math.random() * 900, () => send(w().u8(Push.SendConfirmed).u32(tag).u32(800 + Math.floor(Math.random() * 1200)).get()))
-        if (txtType === 1 && c.type !== 1) later(1500, () => queueDm(c, cliReply(text), 1))
-        else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
+        if (txtType === 1 && c.type !== 1) {
+          // As the firmware: a command no newer than the last one is a retry of it (or a replay), and isn't run again.
+          const ts = f.readUInt32LE(3)
+          const fresh = ts > (c.cliStamp ?? 0)
+          c.cliStamp = Math.max(ts, c.cliStamp ?? 0)
+          const reply = fresh ? cliReply(text, c) : ''
+          if (reply) later(1500, () => queueDm(c, reply, 1))
+        } else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
         return
       }
       case Cmd.SendChannelTxtMsg: {

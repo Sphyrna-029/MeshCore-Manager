@@ -621,8 +621,8 @@ export class MeshCoreClient {
   }
 
   /** Send a CLI command to a repeater/room server you are logged in to as admin. The reply arrives as a contact message. */
-  sendCliCommand(pubKey: Uint8Array, command: string): Promise<SentResult> {
-    return this.sendText(pubKey, command, 0, 1)
+  sendCliCommand(pubKey: Uint8Array, command: string, timestamp = nowSecs()): Promise<SentResult> {
+    return this.sendText(pubKey, command, 0, 1, timestamp)
   }
 }
 

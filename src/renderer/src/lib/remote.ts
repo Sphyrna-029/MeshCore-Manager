@@ -1,7 +1,7 @@
 import { db } from './db'
 import { toHex } from './meshcore/bytes'
 import type { Contact, LoginResult } from './meshcore/types'
-import { requireClient } from './session'
+import { noteCliLogin, requireClient } from './session'
 import { useMesh } from '@/store/mesh'
 
 export async function savedPassword(contact: Contact): Promise<string | undefined> {
@@ -16,6 +16,7 @@ export async function loginTo(contact: Contact, password: string, remember: bool
   const key = toHex(contact.publicKey)
   const deviceKey = useMesh.getState().deviceKey!
   if (res.success) {
+    noteCliLogin(key)
     useMesh.getState().set({ logins: { ...useMesh.getState().logins, [key]: { ...res, at: Date.now() } } })
     if (remember) await db.auth.put({ deviceKey, key, password })
     else await db.auth.delete([deviceKey, key])

@@ -17,12 +17,14 @@ import { useMesh } from '@/store/mesh'
 import { contactName, useNotes } from '@/store/notes'
 import { cn } from '@/lib/utils'
 import { LoginForm } from './LoginForm'
+import { RegionsTab } from './RegionsTab'
 
 const TABS = [
   { value: 'overview', label: 'Overview' },
   { value: 'status', label: 'Status' },
   { value: 'neighbours', label: 'Neighbours' },
   { value: 'telemetry', label: 'Telemetry' },
+  { value: 'regions', label: 'Regions' },
   { value: 'console', label: 'Console' },
   { value: 'access', label: 'Access' },
 ] as const
@@ -38,11 +40,14 @@ let lastTab: Tab = 'overview'
 export function NodeTabs({ contact, overview, telemetry }: { contact: Contact; overview: ReactNode; telemetry: ReactNode }) {
   const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
   const [tab, setTab] = useState<Tab>(lastTab)
+  // Only repeaters forward floods by region.
+  const tabs = TABS.filter((t) => t.value !== 'regions' || contact.type === AdvType.Repeater)
+  const shown = tabs.some((t) => t.value === tab) ? tab : 'overview'
   const pane = 'min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6'
 
   return (
     <Tabs
-      value={tab}
+      value={shown}
       onValueChange={(v) => {
         lastTab = v as Tab
         setTab(v as Tab)
@@ -51,7 +56,7 @@ export function NodeTabs({ contact, overview, telemetry }: { contact: Contact; o
     >
       <div className="tab-rule flex items-end gap-4 px-4 pt-3 md:px-6">
         <TabsList className="min-w-0 flex-1 overflow-x-auto pointer-coarse:[scrollbar-width:none]">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <TabsTrigger key={t.value} value={t.value}>
               {t.label}
             </TabsTrigger>
@@ -82,6 +87,11 @@ export function NodeTabs({ contact, overview, telemetry }: { contact: Contact; o
       </TabsContent>
       <TabsContent value="telemetry" className={pane}>
         {telemetry}
+      </TabsContent>
+      <TabsContent value="regions" className={pane}>
+        <Gate contact={contact} admin what="manage its regions">
+          <RegionsTab contact={contact} />
+        </Gate>
       </TabsContent>
       <TabsContent value="console" className={cn(pane, 'flex flex-col')}>
         <Gate contact={contact} admin what="use its console">

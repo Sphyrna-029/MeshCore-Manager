@@ -458,7 +458,10 @@ async function onContactMessage(msg: ContactMessage) {
   const id = await addMessage(stored)
   if (id === null) return
   if (heard) heard.messageId = id
-  if (isCli) return
+  if (isCli) {
+    if (direction === 'in') cliWaiters.get(key)?.(msg.text)
+    return
+  }
   const isRoom = contact?.type === AdvType.Room
   await bumpConversation(convKey, contact?.name ?? senderName, isRoom ? `${senderName}: ${msg.text}` : msg.text, direction === 'in', false)
   if (direction === 'in') {
@@ -643,7 +646,10 @@ export async function sendMessage(convKey: string, text: string, replyTo?: Reply
   if (utf8(trimmed).length > maxTextBytes(convKey)) throw new Error('Message is too long for one LoRa packet')
   const { kind, id } = parseConv(convKey)
   if (kind === 'channel') return sendChannel(id, trimmed, replyTo)
-  if (kind === 'cli') return sendCli(id, trimmed)
+  if (kind === 'cli') {
+    await sendCli(id, trimmed)
+    return
+  }
   return sendDirect(id, trimmed, replyTo)
 }
 
@@ -734,13 +740,62 @@ async function sendChannel(secretHex: string, text: string, replyTo?: ReplyRef) 
   }
 }
 
+/**
+ * The timestamp for the next command to a node. The node ignores a command whose timestamp isn't newer than the last
+ * one it took from you (taking it for a retry of that one), so two in the same second would lose the second.
+ */
+const cliStamps = new Map<string, number>()
+function nextCliStamp(keyHex: string) {
+  const t = Math.max(nowSecs(), (cliStamps.get(keyHex) ?? 0) + 1)
+  cliStamps.set(keyHex, t)
+  return t
+}
+
+/** After logging in to a node: its first command must be newer than the login, which may have been this second. */
+export function noteCliLogin(keyHex: string) {
+  cliStamps.set(keyHex, Math.max(cliStamps.get(keyHex) ?? 0, nowSecs()))
+}
+
+const cliWaiters = new Map<string, (text: string) => void>()
+const cliQueues = new Map<string, Promise<unknown>>()
+
+/**
+ * Runs a console command on a node you're logged in to as admin and resolves with its reply. Commands to a node go one
+ * at a time, so each reply is the one to its command. The node doesn't acknowledge commands, so one with no reply is
+ * sent once more, and the node runs it again if only the reply was lost: only for commands that are safe to repeat.
+ */
+export function runCli(keyHex: string, command: string): Promise<string> {
+  const run = (cliQueues.get(keyHex) ?? Promise.resolve()).catch(() => {}).then(() => runCliNow(keyHex, command))
+  cliQueues.set(keyHex, run)
+  return run
+}
+
+async function runCliNow(keyHex: string, command: string): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const reply = new Promise<string | null>((resolve) => cliWaiters.set(keyHex, resolve))
+    try {
+      const sent = await sendCli(keyHex, command)
+      // The node waits 600 ms before replying, and the reply comes back the way the command went.
+      const wait = Math.max(sent.timeoutMs * 1.5, 6000) + 1500
+      const text = await Promise.race([reply, new Promise<null>((r) => (timer = setTimeout(() => r(null), wait)))])
+      if (text !== null) return text
+    } finally {
+      clearTimeout(timer)
+      cliWaiters.delete(keyHex)
+    }
+  }
+  const name = state().contacts[keyHex]?.name
+  throw new Error(`No reply from ${name ?? 'the node'}. Try again, or check you're still logged in.`)
+}
+
 async function sendCli(keyHex: string, command: string) {
   const deviceKey = state().deviceKey!
   const client = requireClient()
   const contact = state().contacts[keyHex]
   if (!contact) throw new Error('This node is not in your contacts')
   const convKey = cliConv(keyHex)
-  const ts = nowSecs()
+  const ts = nextCliStamp(keyHex)
   const id = await addMessage({
     deviceKey,
     convKey,
@@ -753,8 +808,9 @@ async function sendCli(keyHex: string, command: string) {
     dedupe: `${deviceKey}|${convKey}|${ts}|me|${fnv1a(command)}|${Math.random()}`,
   })
   try {
-    await client.sendCliCommand(contact.publicKey, command)
+    const sent = await client.sendCliCommand(contact.publicKey, command, ts)
     if (id !== null) await db.messages.update(id, { status: 'sent' })
+    return sent
   } catch (e) {
     if (id !== null) await db.messages.update(id, { status: 'failed' })
     throw e
