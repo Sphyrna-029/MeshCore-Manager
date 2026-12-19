@@ -33,12 +33,23 @@ const api = {
     setTheme: (theme: 'light' | 'dark' | 'system') => ipcRenderer.send('app:theme', theme),
     focus: () => ipcRenderer.send('app:focus'),
     onDeepLink: (cb: (url: string) => void): Unsub => subscribe('deeplink', cb),
+    /** An urgent system notification for a conversation: it stays until dismissed, and a newer one replaces it. */
+    alert: (a: UrgentAlert) => ipcRenderer.send('app:alert', a),
+    closeAlert: (conv: string) => ipcRenderer.send('app:alert-close', conv),
+    onAlertClick: (cb: (conv: string) => void): Unsub => subscribe('alert:click', cb),
   },
 }
 
 export interface PickerPayload {
   kind: 'serial' | 'ble'
   devices: Array<{ id: string; name: string; detail?: string }>
+}
+
+export interface UrgentAlert {
+  title: string
+  body: string
+  /** The conversation it's about: a click opens it. */
+  conv: string
 }
 
 export interface PairingRequest {

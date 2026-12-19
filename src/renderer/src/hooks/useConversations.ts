@@ -12,6 +12,11 @@ export function useConversations(): ConversationState[] {
   )
 }
 
+/** Whether an emergency channel has unread messages, which turns the Chats badge red. */
+export function useUrgentUnread(): boolean {
+  return useConversations().some((c) => c.emergency && c.unread > 0)
+}
+
 export function useUnreadTotal(): number {
   const convs = useConversations()
   return convs.filter((c) => !c.muted && !c.convKey.startsWith('cli:')).reduce((n, c) => n + c.unread, 0)

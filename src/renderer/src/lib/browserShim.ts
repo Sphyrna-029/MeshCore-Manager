@@ -50,7 +50,47 @@ export function installBrowserShim() {
   const sockets = new Map<string, WebSocket>()
   const data = subs<Uint8Array>()
   const closed = subs<string | null>()
+  const alertClicks = subs<string>()
+  const alerts = new Map<string, Notification>()
   const noop = () => {}
+
+  /** The browser's closest to an urgent notification: it stays until dismissed, and makes a sound and vibrates. */
+  async function showAlert(title: string, body: string, conv: string) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    // renotify and vibrate are missing from TypeScript's types, though Chrome has them.
+    const options: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
+      body,
+      tag: `alert:${conv}`,
+      renotify: true,
+      requireInteraction: true,
+      silent: false,
+      icon: `${import.meta.env.BASE_URL}emergency-192.png`,
+    }
+    try {
+      alerts.get(conv)?.close()
+      const n = new Notification(title, options)
+      alerts.set(conv, n)
+      n.onclick = () => {
+        window.focus()
+        alertClicks.emit('click', conv)
+      }
+      n.onclose = () => {
+        if (alerts.get(conv) === n) alerts.delete(conv)
+      }
+    } catch {
+      // Chrome on Android shows notifications only through the service worker, whose click handler opens the chat.
+      const reg = await navigator.serviceWorker?.getRegistration()
+      const withVibrate: typeof options = { ...options, vibrate: [400, 200, 400, 200, 400], data: { conv } }
+      await reg?.showNotification(title, withVibrate)
+    }
+  }
+
+  async function closeAlert(conv: string) {
+    alerts.get(conv)?.close()
+    alerts.delete(conv)
+    const reg = await navigator.serviceWorker?.getRegistration()
+    for (const n of (await reg?.getNotifications({ tag: `alert:${conv}` })) ?? []) n.close()
+  }
 
   const api: Api = {
     tcp: {
@@ -109,6 +149,9 @@ export function installBrowserShim() {
       setTheme: noop,
       focus: () => window.focus(),
       onDeepLink: () => noop,
+      alert: ({ title, body, conv }) => void showAlert(title, body, conv),
+      closeAlert: (conv) => void closeAlert(conv).catch(() => {}),
+      onAlertClick: (cb) => alertClicks.add('click', cb),
     },
   }
 

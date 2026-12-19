@@ -32,6 +32,7 @@
   --accent: #eef2f7;
   --accent-foreground: #0f172a;
   --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
   --success: #16a34a;
   --warning: #b45309;
   --mention: #7c3aed;
@@ -72,6 +73,8 @@
   --accent: #253945;
   --accent-foreground: #fcfcfc;
   --destructive: #ff6b6b;
+  /* white on this red is under 3:1, so badges on it use dark text */
+  --destructive-foreground: #141618;
   --success: #27ae60;
   --warning: #fdbc4b;
   --mention: #e57bb4;
@@ -119,6 +122,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-mention: var(--mention);

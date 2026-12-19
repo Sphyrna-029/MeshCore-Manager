@@ -37,6 +37,11 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   private, shared by link or QR) with a count of repeaters heard rebroadcasting; @mentions; replies (hover a message
   in a channel or room and click Reply: it's sent as an @mention, and your copy keeps a quote of the original); room
   servers; search; drafts; unread counts; desktop notifications. History is stored locally for each radio.
+- **Emergency channels**: mark a channel as an emergency channel from its chat menu (on this computer only). Its
+  messages alert you in red whatever the notification settings: a toast in the app and a system notification that
+  makes a sound and stays on screen until you open the chat (on Linux it also gets through Do Not Disturb). The channel
+  can't be muted, its unread count and the Chats badge turn red, and it moves to the top of the list while it has
+  unread messages.
 - **Emoji and media**: an offline emoji picker, GIF search (GIPHY or Tenor), and inline previews for image, GIF and
   video links.
 - **Contacts**: filters, favourites, a Discovered list for manual-add mode, add by link or signed advert, share by QR,

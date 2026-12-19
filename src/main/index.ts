@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, renameSync, rmdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron'
 import { closeSocketsFor, registerTcpBridge } from './tcp'
 import { registerDeviceHandlers } from './devices'
 
@@ -31,6 +31,47 @@ function deliverDeepLink(url: string) {
   } else {
     pendingDeepLink = url
   }
+}
+
+function focusWindow() {
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+/** Urgent notifications still on screen, by conversation: a newer one replaces the last, and opening the chat closes it. */
+const alerts = new Map<string, Notification>()
+
+function alertIcon() {
+  const file = 'emergency-192.png'
+  return nativeImage.createFromPath(isDev ? join(app.getAppPath(), 'src/renderer/public', file) : join(__dirname, '../renderer', file))
+}
+
+/**
+ * An emergency channel message. Critical urgency lets it through Do Not Disturb on Linux desktops, and it stays until
+ * dismissed (Linux and Windows). It always makes a sound, whatever the app's sound setting.
+ */
+function showAlert(a: unknown) {
+  if (!isAlert(a) || !Notification.isSupported()) return
+  alerts.get(a.conv)?.close()
+  const n = new Notification({ title: a.title, body: a.body, icon: alertIcon(), urgency: 'critical', timeoutType: 'never', silent: false })
+  n.on('click', () => {
+    focusWindow()
+    mainWindow?.webContents.send('alert:click', a.conv)
+  })
+  n.on('close', () => {
+    if (alerts.get(a.conv) === n) alerts.delete(a.conv)
+  })
+  // Held here too, so it isn't garbage collected while on screen and its click still works.
+  alerts.set(a.conv, n)
+  n.show()
+}
+
+function isAlert(a: unknown): a is { title: string; body: string; conv: string } {
+  if (typeof a !== 'object' || a === null) return false
+  const { title, body, conv } = a as Record<string, unknown>
+  return typeof title === 'string' && typeof body === 'string' && typeof conv === 'string'
 }
 
 function isSafeExternal(url: string): boolean {
@@ -148,11 +189,12 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('app:theme', (_e, theme: unknown) => {
       if (theme === 'light' || theme === 'dark' || theme === 'system') nativeTheme.themeSource = theme
     })
-    ipcMain.on('app:focus', () => {
-      if (!mainWindow) return
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.show()
-      mainWindow.focus()
+    ipcMain.on('app:focus', focusWindow)
+    ipcMain.on('app:alert', (_e, a: unknown) => showAlert(a))
+    ipcMain.on('app:alert-close', (_e, conv: unknown) => {
+      if (typeof conv !== 'string') return
+      alerts.get(conv)?.close()
+      alerts.delete(conv)
     })
 
     createWindow()

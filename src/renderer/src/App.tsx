@@ -47,9 +47,14 @@ export default function App() {
       if (useSettings.getState().lastConnection) await autoConnect()
     })()
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission()
-    return window.meshcore?.app.onDeepLink((url) => {
+    const offLink = window.meshcore?.app.onDeepLink((url) => {
       handleDeepLink(url).catch((e) => toast.error('Could not open link', { description: String(e?.message ?? e) }))
     })
+    const offAlert = window.meshcore?.app.onAlertClick((conv) => useUi.getState().openConversation(conv))
+    return () => {
+      offLink?.()
+      offAlert?.()
+    }
   }, [])
 
   return (

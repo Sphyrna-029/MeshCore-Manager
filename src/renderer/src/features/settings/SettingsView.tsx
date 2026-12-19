@@ -973,7 +973,7 @@ function AppTab() {
         )}
       </Section>
 
-      <Section title="Notifications">
+      <Section title="Notifications" description="Emergency channels alert you whatever these say. Mark one from its chat menu.">
         <ToggleRow label="Direct messages" checked={s.notifyDirect} onChange={(v) => s.set({ notifyDirect: v })} />
         <ToggleRow label="Mentions in channels" checked={s.notifyMentions} onChange={(v) => s.set({ notifyMentions: v })} />
         <ToggleRow label="All channel messages" checked={s.notifyChannels} onChange={(v) => s.set({ notifyChannels: v })} />

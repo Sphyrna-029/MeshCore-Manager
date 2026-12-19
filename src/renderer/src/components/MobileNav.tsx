@@ -1,9 +1,10 @@
 import { Footprints } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useUi } from '@/store/ui'
+import { useUrgentUnread } from '@/hooks/useConversations'
 import { useTracking } from '@/store/tracking'
 import { cn } from '@/lib/utils'
-import { AdvertMenu, ConnectionControl, NAV, RadioStatus, countLabel, showTracking, useNavCounts } from './NavRail'
+import { AdvertMenu, ConnectionControl, NAV, RadioStatus, badgeClass, countLabel, showTracking, useNavCounts } from './NavRail'
 
 /** Phones: the radio's status and actions, in place of the sidebar's header and footer. */
 export function MobileTopBar() {
@@ -27,6 +28,7 @@ export function MobileTabBar() {
   const view = useUi((s) => s.view)
   const set = useUi((s) => s.set)
   const counts = useNavCounts()
+  const urgent = useUrgentUnread()
   return (
     <nav aria-label="Main" className="flex shrink-0 border-t bg-sidebar pb-[env(safe-area-inset-bottom)] text-sidebar-foreground">
       {NAV.map(({ view: v, label, icon: Icon }) => {
@@ -45,10 +47,7 @@ export function MobileTabBar() {
             <span className="relative">
               <Icon className="size-5" />
               {count > 0 && (
-                <span
-                  className="absolute -top-1.5 left-3 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-medium text-primary-foreground"
-                  aria-label={countLabel(v, count)}
-                >
+                <span className={badgeClass(v === 'chats' && urgent)} aria-label={countLabel(v, count)}>
                   {count > 99 ? '99+' : count}
                 </span>
               )}

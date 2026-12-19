@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Ban, Bell, BellOff, Bot, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -44,6 +45,7 @@ import { AutoReplyDialog } from '../channels/AutoReplyDialog'
 
 const PAGE = 200
 const GROUP_GAP_MS = 5 * 60_000
+const EMERGENCY_HINT = 'Emergency channel: always alerts you. Turn it off in the menu.'
 
 export function ChatPane({ convKey }: { convKey: string }) {
   const deviceKey = useMesh((s) => s.deviceKey)!
@@ -202,6 +204,16 @@ export function ChatPane({ convKey }: { convKey: string }) {
     await touchConversation(deviceKey, convKey, (p) => ({ muted: !p.muted }))
   }
 
+  // An emergency channel can't be muted: marking one unmutes it.
+  async function setEmergency(on: boolean) {
+    await touchConversation(deviceKey, convKey, () => (on ? { emergency: true, muted: false } : { emergency: false }))
+    if (on) {
+      toast.success(`${info?.title ?? 'This channel'} is an emergency channel`, {
+        description: 'Its messages alert you in red, even with notifications off, until you open the chat. Set on this computer only.',
+      })
+    }
+  }
+
   async function clearHistory() {
     await db.messages
       .where('[deviceKey+convKey+receivedAt]')
@@ -233,7 +245,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
         <Avatar name={info.title} seed={info.keyHex} type={info.type} size={32} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{info.title}</h2>
-          <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {conv?.emergency && <span className="font-medium text-destructive">Emergency · </span>}
+            {subtitle}
+          </p>
         </div>
         {searchOpen ? (
           <div className="flex items-center gap-1">
@@ -259,9 +274,15 @@ export function ChatPane({ convKey }: { convKey: string }) {
             <Bot className="size-4" />
           </Button>
         )}
-        <Button size="icon" variant="ghost" className="size-8" aria-label={conv?.muted ? 'Unmute' : 'Mute'} onClick={() => void toggleMute()}>
-          {conv?.muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
-        </Button>
+        {conv?.emergency ? (
+          <span role="img" className="flex size-8 items-center justify-center text-destructive" aria-label={EMERGENCY_HINT} title={EMERGENCY_HINT}>
+            <BellRing className="size-4" />
+          </span>
+        ) : (
+          <Button size="icon" variant="ghost" className="size-8" aria-label={conv?.muted ? 'Unmute' : 'Mute'} onClick={() => void toggleMute()}>
+            {conv?.muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" className="size-8" aria-label="More">
@@ -277,6 +298,9 @@ export function ChatPane({ convKey }: { convKey: string }) {
             {isRoom && login && <DropdownMenuItem onClick={() => void logoutFrom(contact!)}>Log out of room</DropdownMenuItem>}
             {info.channel && (
               <>
+                <DropdownMenuCheckboxItem checked={!!conv?.emergency} onCheckedChange={(on) => void setEmergency(on)}>
+                  Emergency channel
+                </DropdownMenuCheckboxItem>
                 <DropdownMenuItem onClick={() => setAutoOpen(true)}>Auto replies…</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setShareOpen(true)}>Share channel…</DropdownMenuItem>
                 <DropdownMenuItem disabled={!online} onClick={() => setRenameOpen(true)}>

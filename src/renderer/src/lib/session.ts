@@ -1,3 +1,5 @@
+import { createElement } from 'react'
+import { Siren } from 'lucide-react'
 import { toast } from 'sonner'
 import { MeshCoreClient, MeshCoreError, nowSecs } from './meshcore/client'
 import { bytesEqual, fromHex, toHex, utf8 } from './meshcore/bytes'
@@ -519,7 +521,9 @@ async function onChannelMessage(msg: ChannelMessage) {
   if (id === null) return
   if (heard) heard.messageId = id
   await bumpConversation(convKey, ch.name, `${name}: ${text}`, true, mentionsMe)
-  notify(ch.name, `${shownSender(name)}: ${text}`, convKey, mentionsMe ? 'mention' : 'channel')
+  const conv = await db.conversations.get([deviceKey, convKey])
+  if (conv?.emergency) alertEmergency(ch.name, `${shownSender(name)}: ${text}`, convKey)
+  else notify(ch.name, `${shownSender(name)}: ${text}`, convKey, mentionsMe ? 'mention' : 'channel')
   if (live && sender) {
     const first = heard?.copies[0]
     autoReply(convKey, id, {
@@ -865,6 +869,9 @@ export async function markRead(convKey: string) {
   if (!deviceKey) return
   await touchConversation(deviceKey, convKey, () => ({ unread: 0, mentions: 0, lastReadAt: Date.now() }))
   void updateBadge()
+  // Opening an emergency channel clears its alerts.
+  toast.dismiss(emergencyToastId(convKey))
+  window.meshcore?.app.closeAlert(convKey)
 }
 
 export async function saveDraft(convKey: string, draft: string) {
@@ -905,6 +912,29 @@ async function notify(title: string, body: string, convKey: string, kind: 'direc
     const reg = await navigator.serviceWorker?.getRegistration()
     await reg?.showNotification(title, { ...options, icon: `${import.meta.env.BASE_URL}pwa-192.png`, data: { conv: convKey } })
   }
+}
+
+const emergencyToastId = (convKey: string) => `emergency:${convKey}`
+
+/**
+ * A message in an emergency channel: a red toast in the app and an urgent system notification, whatever the
+ * notification settings, both staying until the chat is opened. A newer message replaces the last one's.
+ */
+function alertEmergency(channel: string, body: string, convKey: string) {
+  const ui = useUi.getState()
+  if (document.hasFocus() && ui.view === 'chats' && ui.activeConv === convKey) return
+  const title = `Emergency · ${channel}`
+  toast.error(title, {
+    id: emergencyToastId(convKey),
+    description: body,
+    icon: createElement(Siren, { className: 'size-4' }),
+    richColors: true,
+    duration: Infinity,
+    closeButton: true,
+    action: { label: 'Open', onClick: () => useUi.getState().openConversation(convKey) },
+    actionButtonStyle: { background: 'var(--destructive)', color: 'var(--destructive-foreground)' },
+  })
+  window.meshcore?.app.alert({ title, body, conv: convKey })
 }
 
 // ---------------------------------------------------------------------------

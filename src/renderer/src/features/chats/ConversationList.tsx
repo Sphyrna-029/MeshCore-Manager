@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { AtSign, BellOff, Plus, Search } from 'lucide-react'
+import { AtSign, BellOff, BellRing, Plus, Search } from 'lucide-react'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
 import {
@@ -36,6 +36,7 @@ interface Row {
   unread: number
   mentions: number
   muted?: boolean
+  emergency?: boolean
   /** a room server without posts yet: listed under Rooms only */
   idle?: boolean
 }
@@ -77,6 +78,7 @@ export function ConversationList() {
         unread: st?.unread ?? 0,
         mentions: st?.mentions ?? 0,
         muted: st?.muted,
+        emergency: st?.emergency,
       })
     }
     for (const st of convs) {
@@ -104,7 +106,8 @@ export function ConversationList() {
     return out
       .filter((r) => matches(r, filter))
       .filter((r) => !needle || r.title.toLowerCase().includes(needle) || r.preview?.toLowerCase().includes(needle))
-      .sort((a, b) => b.at - a.at || a.title.localeCompare(b.title))
+      // Emergency channels with unread messages come first.
+      .sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || b.at - a.at || a.title.localeCompare(b.title))
   }, [convs, contacts, channels, filter, q, notes])
 
   return (
@@ -173,7 +176,11 @@ export function ConversationList() {
                     aria-hidden
                     className={cn(
                       'absolute -top-1.5 -right-1.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium ring-2 ring-background',
-                      r.muted ? 'bg-muted text-muted-foreground' : 'bg-primary text-primary-foreground',
+                      r.emergency
+                        ? 'bg-destructive text-destructive-foreground'
+                        : r.muted
+                          ? 'bg-muted text-muted-foreground'
+                          : 'bg-primary text-primary-foreground',
                     )}
                   >
                     {r.unread > 99 ? '99+' : r.unread}
@@ -184,7 +191,11 @@ export function ConversationList() {
                 <div className="flex items-baseline gap-2">
                   <span className={cn('truncate text-sm', r.unread ? 'font-semibold' : 'font-medium')}>{r.title}</span>
                   {r.unread > 0 && <span className="sr-only">{r.unread} unread</span>}
-                  {r.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}
+                  {r.emergency ? (
+                    <BellRing className="size-3 shrink-0 text-destructive" aria-label="Emergency channel" />
+                  ) : (
+                    r.muted && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />
+                  )}
                   <span className="ml-auto shrink-0 text-xs text-muted-foreground">{r.at ? timeLabel(r.at, use24h) : ''}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -201,6 +212,8 @@ export function ConversationList() {
     </div>
   )
 }
+
+const urgent = (r: Row) => !!r.emergency && r.unread > 0
 
 function timeLabel(at: number, use24h: boolean) {
   const day = formatDay(at)

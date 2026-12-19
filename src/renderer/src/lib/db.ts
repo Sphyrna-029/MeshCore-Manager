@@ -65,6 +65,9 @@ export interface ConversationState {
   lastReadAt: number
   draft?: string
   muted?: boolean
+  /** A channel marked as an emergency channel on this computer: its messages alert in red, whatever the notification
+   * settings, and stay on screen until the chat is opened. Never muted. */
+  emergency?: boolean
 }
 
 export interface CachedContact {

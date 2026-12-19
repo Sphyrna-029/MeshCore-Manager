@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMesh } from '@/store/mesh'
 import { useUi, type View } from '@/store/ui'
-import { useUnreadTotal } from '@/hooks/useConversations'
+import { useUnreadTotal, useUrgentUnread } from '@/hooks/useConversations'
 import { batteryPercent } from '@/lib/format'
 import { findBlockedKey } from '@/lib/blocks'
 import { useBlocks } from '@/store/blocks'
@@ -53,6 +53,13 @@ export function useNavCounts(): Partial<Record<View, number>> {
 }
 
 export const countLabel = (view: View, n: number) => (view === 'chats' ? `${n} unread` : `${n} newly discovered`)
+
+/** A section's count badge: red for chats while an emergency channel has unread messages. */
+export const badgeClass = (urgent: boolean) =>
+  cn(
+    'absolute -top-1.5 left-3 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium',
+    urgent ? 'bg-destructive text-destructive-foreground' : 'bg-primary text-primary-foreground',
+  )
 
 export function useConnection() {
   const status = useMesh((s) => s.status)
@@ -168,6 +175,7 @@ function RailButton({
   active = false,
   count = 0,
   countText,
+  urgent = false,
   iconClassName,
   className,
   ...props
@@ -178,6 +186,7 @@ function RailButton({
   active?: boolean
   count?: number
   countText?: string
+  urgent?: boolean
   iconClassName?: string
 }) {
   const button = (
@@ -195,10 +204,7 @@ function RailButton({
       <span className="relative">
         <Icon className={cn('size-5', active && 'text-primary', iconClassName)} />
         {count > 0 && (
-          <span
-            className="absolute -top-1.5 left-3 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-medium text-primary-foreground"
-            aria-label={countText}
-          >
+          <span className={badgeClass(urgent)} aria-label={countText}>
             {count > 99 ? '99+' : count}
           </span>
         )}
@@ -370,6 +376,7 @@ export function NavRail() {
   const set = useUi((s) => s.set)
   const tracking = useTracking((s) => Object.keys(s.nodes).length)
   const counts = useNavCounts()
+  const urgent = useUrgentUnread()
   const item = ({ view: v, label, icon }: (typeof NAV)[number]) => {
     const count = counts[v] ?? 0
     return (
@@ -381,6 +388,7 @@ export function NavRail() {
         aria-current={view === v ? 'page' : undefined}
         count={count}
         countText={countLabel(v, count)}
+        urgent={v === 'chats' && urgent}
         onClick={() => set({ view: v })}
       />
     )
