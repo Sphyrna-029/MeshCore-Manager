@@ -167,6 +167,8 @@ export function ConversationList() {
               className={cn(
                 'flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-150',
                 active === r.convKey ? 'bg-accent' : 'hover:bg-accent/60',
+                // Drawn inside the row, so it doesn't shift anything.
+                r.emergency && 'ring-1 ring-destructive/40 ring-inset',
               )}
             >
               <span className="relative shrink-0">
