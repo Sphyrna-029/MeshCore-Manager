@@ -148,7 +148,8 @@ export function ConversationList() {
           ))}
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto">
+      {/* Rounded rows with a little space around them, like the navigation rail's buttons. */}
+      <div className="flex-1 space-y-0.5 overflow-y-auto p-1.5">
         {rows.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
             {q
@@ -165,12 +166,13 @@ export function ConversationList() {
               key={r.convKey}
               onClick={() => open(r.convKey)}
               className={cn(
-                'flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors duration-150',
+                'flex w-full items-center gap-3 rounded-md px-1.5 py-2.5 text-left transition-[color,background-color,box-shadow] duration-150',
                 active === r.convKey ? 'bg-accent' : 'hover:bg-accent/60',
-                // Drawn inside the row, so it doesn't shift anything; the glow fades inward because the list clips
-                // anything outside a row at its sides.
-                r.emergency &&
-                  'shadow-[inset_0_0_12px_-2px_color-mix(in_oklab,var(--destructive)_35%,transparent)] ring-1 ring-destructive/40 ring-inset',
+                // An emergency channel always has a red border, and it glows while there are unread messages. Both are
+                // drawn inside the row, so they don't shift anything; the glow fades inward because the list's edges are
+                // too close for it to spread outward.
+                r.emergency && 'ring-1 ring-destructive/40 ring-inset',
+                urgent(r) && 'shadow-[inset_0_0_12px_-2px_color-mix(in_oklab,var(--destructive)_35%,transparent)]',
               )}
             >
               <span className="relative shrink-0">
