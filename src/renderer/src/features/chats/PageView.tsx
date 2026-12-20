@@ -93,21 +93,28 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
   const progress = waiting ? (request?.status === 'delivered' ? 8 : 3) : page ? (page.received / page.total) * 100 : 0
 
   if (editing) {
-    const home = pages.findLast((p) => p.path === '/' && p.complete)
     return (
       <PageEditor
         keyHex={toHex(contact.publicKey)}
-        lastSource={home?.source}
-        onClose={() => setEditing(false)}
-        onPublished={() => {
+        initialPath={path}
+        sourceFor={(p) => pages.findLast((x) => x.path === p && x.complete)?.source}
+        onClose={(p) => {
           setEditing(false)
-          go('/')
+          // The page the editor ended on, as last received; reload asks the room again.
+          if (p !== path) {
+            setHistory((h) => [...h, path])
+            setChosen(p)
+          }
+        }}
+        onPublished={(p) => {
+          setEditing(false)
+          go(p)
         }}
       />
     )
   }
   const edit = isAdmin && (
-    <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's home page" onClick={() => setEditing(true)}>
+    <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
       <Pencil className="size-3.5" /> Edit
     </Button>
   )
@@ -165,7 +172,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
               <p className="mt-6 text-sm text-muted-foreground">
                 You're this room's admin, so you can also{' '}
                 <button type="button" className="text-primary underline underline-offset-2 disabled:opacity-60" disabled={!canSend} onClick={() => setEditing(true)}>
-                  edit its page
+                  edit its pages
                 </button>{' '}
                 from anywhere on the mesh.
               </p>

@@ -483,10 +483,57 @@ export function themeLine(t: ThemeFields): string {
   return parts.length ? `%theme ${parts.join(' ')}` : ''
 }
 
-/** Console commands for a room's home page (the room server's web.* commands). */
-export const webGetCommand = (index: number) => `web.get ${index}`
-export const webPutCommand = (index: number, total: number, body: string) => `web.put ${index}/${total}\n${body}`
+/**
+ * The longest chunk of the page at `path`. The path is repeated at the top of every packet, and an upload command for
+ * any page but the home page spells it out too: `web.put /news 1/3` and a line break, in the 160 bytes a command holds.
+ */
+export function chunkBodyMax(path: string): number {
+  if (path === '/') return CHUNK_BODY_MAX
+  const n = textBytes(path)
+  return Math.min(149 - n, 160 - (13 + n))
+}
+
+/** A path a room can store a page at: `/` and up to 23 more characters, no spaces. */
+export const validPagePath = (path: string) => /^\/[\x21-\x7e]{0,23}$/.test(path)
+
+/**
+ * Console commands for a room's pages (the room server's web.* commands). The home page's leave the path out, as the
+ * first version of the firmware, which served only that page, expects.
+ */
+export const webGetCommand = (index: number, path = '/') => (path === '/' ? `web.get ${index}` : `web.get ${path} ${index}`)
+export const webPutCommand = (index: number, total: number, body: string, path = '/') =>
+  path === '/' ? `web.put ${index}/${total}\n${body}` : `web.put ${path} ${index}/${total}\n${body}`
+export const webRemoveCommand = (path: string) => (path === '/' ? WEB_RESET_COMMAND : `web.rm ${path}`)
 export const WEB_RESET_COMMAND = 'web.reset'
+export const WEB_LIST_COMMAND = 'web.list'
+
+export interface RoomPageInfo {
+  path: string
+  chunks: number
+  bytes: number
+  /** Built into the firmware, not added by an admin. */
+  builtIn: boolean
+}
+
+export interface RoomPages {
+  /** Pages admins added, and how many the room keeps. */
+  stored: number
+  max: number
+  pages: RoomPageInfo[]
+}
+
+/** A room's reply to `web.list`. Null for anything else. */
+export function parseWebList(reply: string): RoomPages | null {
+  const [head, ...lines] = reply.split('\n')
+  const m = /^(\d+)\/(\d+) stored$/.exec(head.trim())
+  if (!m) return null
+  const pages: RoomPageInfo[] = []
+  for (const line of lines) {
+    const p = /^(\/\S*) (\d+) (\d+)( built-in)?$/.exec(line.trim())
+    if (p) pages.push({ path: p[1], chunks: Number(p[2]), bytes: Number(p[3]), builtIn: !!p[4] })
+  }
+  return { stored: Number(m[1]), max: Number(m[2]), pages }
+}
 
 /** A room's reply to `web.get`: one chunk of its home page. Null for an error or a room without web pages. */
 export function parseWebGet(reply: string): PageChunk | null {

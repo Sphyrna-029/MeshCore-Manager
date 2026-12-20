@@ -66,7 +66,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   A page can set its own look with one line, `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`: hex colours
   and sans, serif or mono only, applied to the page area, with unreadable text colours replaced.
   Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,
-  bullets, quotes, preformatted text and links, a live preview, and a meter of the page's bytes and packets as you type.
+  bullets, quotes, preformatted text and links, templates to start from (a channel index), a live preview, and a meter
+  of the page's bytes and packets as you type. Its page picker lists the room's pages, adds new ones at a path like
+  `/news` (up to 5 on the room) and deletes them.
   Publishing uploads the page with console commands, so it works from anywhere on the mesh; the room only switches to
   it once every packet has arrived. The mock radio's Web Room can be edited too (log in with `admin`).
   The mock radio's Web Room serves two sample pages.

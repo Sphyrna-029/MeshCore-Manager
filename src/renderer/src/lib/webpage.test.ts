@@ -12,8 +12,13 @@ import {
   parseHtml,
   pageTheme,
   parsePage,
+  chunkBodyMax,
   parseWebGet,
+  parseWebList,
   requestedPath,
+  validPagePath,
+  webGetCommand,
+  webRemoveCommand,
   splitPage,
   splitTheme,
   themeLine,
@@ -276,6 +281,50 @@ describe('web commands', () => {
 
   it('fits a full chunk in one command', () => {
     expect(utf8(webPutCommand(3, 3, 'x'.repeat(CHUNK_BODY_MAX)))).toBe(160)
+  })
+})
+
+
+
+describe('pages at other paths', () => {
+  it('leaves the path out for the home page, as the first firmware expects', () => {
+    expect(webGetCommand(2)).toBe('web.get 2')
+    expect(webGetCommand(2, '/news')).toBe('web.get /news 2')
+    expect(webPutCommand(1, 2, 'Hi', '/')).toBe('web.put 1/2\nHi')
+    expect(webPutCommand(1, 2, 'Hi', '/news')).toBe('web.put /news 1/2\nHi')
+    expect(webRemoveCommand('/')).toBe('web.reset')
+    expect(webRemoveCommand('/news')).toBe('web.rm /news')
+  })
+
+  it('fits a full chunk of any page in one command and one packet', () => {
+    for (const path of ['/', '/news', '/a-very-long-page-path-x']) {
+      const max = chunkBodyMax(path)
+      expect(utf8(webPutCommand(3, 3, 'x'.repeat(max), path))).toBeLessThanOrEqual(160)
+      expect(utf8(`~3/3 ${path}\n${'x'.repeat(max)}`)).toBeLessThanOrEqual(155)
+    }
+    expect(chunkBodyMax('/')).toBe(148)
+    expect(chunkBodyMax('/news')).toBe(142)
+  })
+
+  it('checks paths', () => {
+    expect(validPagePath('/news')).toBe(true)
+    expect(validPagePath('/')).toBe(true)
+    expect(validPagePath('news')).toBe(false)
+    expect(validPagePath('/two words')).toBe(false)
+    expect(validPagePath('/' + 'x'.repeat(24))).toBe(false)
+  })
+
+  it('reads web.list', () => {
+    expect(parseWebList('2/5 stored\n/news 2 120\n/map 1 80\n/ 3 194 built-in')).toEqual({
+      stored: 2,
+      max: 5,
+      pages: [
+        { path: '/news', chunks: 2, bytes: 120, builtIn: false },
+        { path: '/map', chunks: 1, bytes: 80, builtIn: false },
+        { path: '/', chunks: 3, bytes: 194, builtIn: true },
+      ],
+    })
+    expect(parseWebList('Err - web commands: web.put, web.get, web.reset')).toBeNull()
   })
 })
 

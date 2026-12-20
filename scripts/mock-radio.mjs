@@ -274,42 +274,76 @@ function telemetry(c) {
   return lpp.get()
 }
 
-// The Web Room's home page as its admin last uploaded it (web.put), or null for the built-in one, and an upload in
-// progress. As the room firmware: chunks go in order, and the page changes when the last one arrives.
-let webHome = null
-const webStage = { total: 0, count: 0, chunks: [] }
+// Pages the Web Room's admin added (web.put), in its 5 slots, and an upload in progress. As the room firmware: a page's
+// chunks go in order, and it changes when the last one arrives. An added page takes the place of a built-in one.
+const WEB_MAX_PAGES = 5
+const webSlots = Array(WEB_MAX_PAGES).fill(null) // { path, chunks }
+const webStage = { path: '', total: 0, count: 0, chunks: [] }
+const storedPage = (path) => webSlots.find((s) => s?.path === path)
+const servedPage = (path) => storedPage(path)?.chunks ?? webPages[path]
+const pageBytes = (chunks) => chunks.reduce((sum, c) => sum + Buffer.byteLength(c), 0)
+
+/** An optional page path at the start of `args`: "/" when there is none. */
+function webPath(args) {
+  if (!args.startsWith('/')) return { path: '/', rest: args }
+  const m = /^(\S+) ?([\s\S]*)$/.exec(args)
+  return m[1].length > 24 ? null : { path: m[1], rest: m[2] }
+}
 
 function webCommand(cmd) {
   if (cmd.startsWith('web.put ')) {
-    const m = /^web\.put (\d+)\/(\d+)([\n ])([\s\S]*)$/.exec(cmd)
-    if (!m) return 'Err - use web.put <i>/<n>, then the text on the next line'
+    const at = webPath(cmd.slice(8))
+    if (!at) return 'Err - a path is at most 24 characters'
+    const m = /^(\d+)\/(\d+)([\n ])([\s\S]*)$/.exec(at.rest)
+    if (!m) return 'Err - use web.put [/path] <i>/<n>, then the text on the next line'
+    const { path } = at
     const i = Number(m[1])
     const n = Number(m[2])
     const body = m[3] === ' ' ? m[4].replace(/\\(n|\\)/g, (_, c) => (c === 'n' ? '\n' : '\\')) : m[4]
     const len = Buffer.byteLength(body)
+    const max = 149 - path.length
+    const slot = webSlots.findIndex((s) => s?.path === path)
+    const free = webSlots.findIndex((s) => s === null)
     if (n < 1 || n > 3) return 'Err - a page is 1 to 3 chunks'
     if (i < 1 || i > n) return `Err - no chunk ${i} in a page of ${n}`
-    if (len > 148) return `Err - chunk ${i} is ${len} bytes, max 148`
-    if (i > 1 && (n !== webStage.total || i > webStage.count + 1)) return `Err - send chunk ${n === webStage.total ? webStage.count + 1 : 1}/${n} first`
+    if (len > max) return `Err - chunk ${i} is ${len} bytes, max ${max} for ${path}`
+    if (slot < 0 && free < 0) return `Err - the room has ${WEB_MAX_PAGES} pages already: web.rm one first`
+    if (i > 1 && (path !== webStage.path || n !== webStage.total || i > webStage.count + 1)) {
+      const same = path === webStage.path && n === webStage.total
+      return `Err - send chunk ${same ? webStage.count + 1 : 1}/${n} of ${path} first`
+    }
     webStage.chunks[i - 1] = body
-    webStage.total = n
-    webStage.count = i
+    Object.assign(webStage, { path, total: n, count: i })
     if (i < n) return `OK - ${i}/${n}`
-    webHome = webStage.chunks.slice(0, n)
-    console.log(`Web Room: new home page, ${n} chunk(s)`)
-    return `OK - saved, ${webHome.reduce((sum, c) => sum + Buffer.byteLength(c), 0)} bytes in ${n} packets`
+    const chunks = webStage.chunks.slice(0, n)
+    webSlots[slot >= 0 ? slot : free] = { path, chunks }
+    console.log(`Web Room: ${path} saved, ${n} chunk(s)`)
+    const bytes = pageBytes(chunks)
+    return `OK - saved ${path}, ${bytes} byte${bytes === 1 ? '' : 's'} in ${n} packet${n === 1 ? '' : 's'}`
   }
   if (/^web\.get( |$)/.test(cmd)) {
-    const home = webHome ?? webPages['/']
-    const i = cmd.length > 7 ? parseInt(cmd.slice(8), 10) : 1
-    return i >= 1 && i <= home.length ? `${i}/${home.length}\n${home[i - 1]}` : `Err - the page has ${home.length} chunks`
+    const at = webPath(cmd.slice(8))
+    if (!at) return 'Err - a path is at most 24 characters'
+    const page = servedPage(at.path)
+    const i = at.rest ? parseInt(at.rest, 10) : 1
+    if (!page) return `Err - no page at ${at.path}`
+    return i >= 1 && i <= page.length ? `${i}/${page.length}\n${page[i - 1]}` : `Err - ${at.path} has ${page.length} chunk${page.length === 1 ? '' : 's'}`
   }
-  if (cmd === 'web.reset') {
-    webHome = null
-    webStage.total = webStage.count = 0
-    return 'OK - serving the built-in page'
+  if (cmd === 'web.list') {
+    const stored = webSlots.filter(Boolean)
+    const lines = [`${stored.length}/${WEB_MAX_PAGES} stored`, ...stored.map((s) => `${s.path} ${s.chunks.length} ${pageBytes(s.chunks)}`)]
+    for (const [path, chunks] of Object.entries(webPages)) if (!storedPage(path)) lines.push(`${path} ${chunks.length} ${pageBytes(chunks)} built-in`)
+    return lines.join('\n')
   }
-  return 'Err - web commands: web.put, web.get, web.reset'
+  if (cmd.startsWith('web.rm ') || cmd === 'web.reset') {
+    const path = cmd === 'web.reset' ? '/' : cmd.slice(7)
+    const slot = webSlots.findIndex((s) => s?.path === path)
+    if (slot < 0) return `Err - no added page at ${path}`
+    webSlots[slot] = null
+    if (webStage.path === path) webStage.total = webStage.count = 0
+    return webPages[path] ? `OK - removed ${path}, serving the built-in page` : `OK - removed ${path}`
+  }
+  return 'Err - web commands: web.put, web.get, web.list, web.rm, web.reset'
 }
 
 function cliReply(cmd, node) {
@@ -371,7 +405,7 @@ const server = net.createServer((sock) => {
     const m = /^GET (\/\S{0,24})$/.exec(text)
     if (!m) return
     const path = m[1]
-    const chunks = (path === '/' && webHome) || webPages[path] || ['# Not found\nThis room serves / and /html.\n=> / Home']
+    const chunks = servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
     const base = now()
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
   }

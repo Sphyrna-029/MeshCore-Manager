@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Code, Eye, Heading1, Heading2, Link2, List, Loader2, PencilLine, TextQuote } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -12,16 +12,19 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { publishRoomPage, readRoomPage, resetRoomPage } from '@/lib/roomPage'
+import { PAGE_TEMPLATES, type PageTemplate } from '@/lib/pageTemplates'
+import { listRoomPages, NoPageError, publishRoomPage, readRoomPage, removeRoomPage } from '@/lib/roomPage'
 import { errorText } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import {
-  CHUNK_BODY_MAX,
+  chunkBodyMax,
   contrast,
   linkTarget,
   PAGE_MAX_CHUNKS,
@@ -30,8 +33,10 @@ import {
   splitTheme,
   textBytes,
   themeLine,
+  validPagePath,
   type PageFont,
   type PageSplit,
+  type RoomPages,
 } from '@/lib/webpage'
 import { PageDocument } from './PageDocument'
 
@@ -52,36 +57,54 @@ const LINE_KIND = /^(#{1,3}\s+|\*\s+|>\s?)/
 
 interface Props {
   keyHex: string
-  /** The home page as this app last received it, to start from when the room can't be read. */
-  lastSource?: string
-  onClose: () => void
-  /** The room took a new page (or went back to its built-in one). */
-  onPublished: () => void
+  /** The page to edit first. */
+  initialPath: string
+  /** A page as this app last received it, to start from when the room can't be read. */
+  sourceFor: (path: string) => string | undefined
+  /** Closed without publishing, on the page at `path`. */
+  onClose: (path: string) => void
+  /** The room took a new page at `path`, or went back to its built-in home page. */
+  onPublished: (path: string) => void
 }
 
+/** Which page the editor has open, and whether to read it from the room (not for a page being added). */
+interface Target {
+  path: string
+  fetch: boolean
+  n: number
+}
+type Confirm = 'discard' | 'remove' | PageTemplate | { open: Target }
+
 /**
- * The room admin's page editor: the home page's text and theme, a live preview, and how many bytes and packets the
- * page takes as it is now. Publishing uploads it chunk by chunk with console commands, so it works from anywhere on
- * the mesh, not only next to the room.
+ * The room admin's page editor: a page's text and theme, a live preview, and how many bytes and packets the page takes
+ * as it is now, with a picker for the room's other pages, and buttons to add and delete pages. Everything goes over
+ * console commands, so it works from anywhere on the mesh, not only next to the room.
  */
-export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) {
+export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublished }: Props) {
+  const [target, setTarget] = useState<Target>({ path: initialPath, fetch: true, n: 0 })
+  const path = target.path
   const [phase, setPhase] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [loadError, setLoadError] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  /** The room has no page at this path yet: publishing adds it. */
+  const [isNew, setIsNew] = useState(false)
+  const [list, setList] = useState<RoomPages | null>(null)
+  const [listState, setListState] = useState<'idle' | 'loading' | 'failed'>('idle')
+  const [newOpen, setNewOpen] = useState(false)
 
   const [colorsOn, setColorsOn] = useState(false)
   const [colors, setColors] = useState<Colors>(PRESETS[0].colors)
   const [font, setFont] = useState<PageFont | undefined>()
   const [text, setText] = useState('')
   const [baseline, setBaseline] = useState('')
-  const [busy, setBusy] = useState<'publish' | 'reset' | null>(null)
+  const [busy, setBusy] = useState<'publish' | 'remove' | null>(null)
   const [pane, setPane] = useState<'write' | 'preview'>('write')
-  const [confirm, setConfirm] = useState<'discard' | 'reset' | null>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
 
+  const chunkMax = chunkBodyMax(path)
   const source = compose(colorsOn, colors, font, text)
-  const split = useMemo(() => splitPage(source), [source])
+  const split = useMemo(() => splitPage(source, chunkMax), [source, chunkMax])
   const dirty = phase === 'ready' && source !== baseline
   const themeBytes = textBytes(themeLine({ ...(colorsOn ? colors : {}), font }))
   const tooLong = split.chunks.length > PAGE_MAX_CHUNKS
@@ -90,7 +113,8 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
   /** Lines of the text box (the theme line aside) that will be broken in two. */
   const longLines = isHtml ? [] : split.longLines.map((n) => n - (source === text.trimEnd() ? 0 : 1)).filter((n) => n > 0)
 
-  function startFrom(src: string) {
+  /** Puts a page in the editor. As the baseline, it counts as unchanged: what the room serves now. */
+  function startFrom(src: string, asBaseline = true) {
     const { theme, body } = splitTheme(src)
     const checked = pageTheme(src)?.colors
     const next: Colors = theme.bg && checked ? { bg: theme.bg, fg: theme.fg ?? checked.fg, accent: theme.accent ?? checked.accent } : colors
@@ -98,34 +122,86 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
     setColors(next)
     setFont(theme.font)
     setText(body)
-    setBaseline(compose(!!theme.bg, next, theme.font, body))
+    if (asBaseline) setBaseline(compose(!!theme.bg, next, theme.font, body))
     setPhase('ready')
   }
 
+  function applyTemplate(t: PageTemplate) {
+    startFrom(t.source, false)
+    toast.message(`${t.name} template`, { description: t.hint })
+    requestAnimationFrame(() => area.current?.focus())
+  }
+
+  async function refreshList() {
+    setListState('loading')
+    try {
+      setList(await listRoomPages(keyHex))
+      setListState('idle')
+    } catch {
+      setListState('failed')
+    }
+  }
+
+  // Read the page from the room; one it has no page for is a new one. The list of pages comes after the first page.
+  const listed = useRef(false)
   useEffect(() => {
     let live = true
-    setPhase('loading')
     setProgress(null)
-    readRoomPage(keyHex, (done, total) => live && setProgress({ done, total }))
-      .then((src) => live && startFrom(src))
-      .catch((e) => {
-        if (!live) return
-        setLoadError(errorText(e))
-        setPhase('failed')
-      })
+    setIsNew(!target.fetch)
+    if (!target.fetch) {
+      startFrom('')
+    } else {
+      setPhase('loading')
+      readRoomPage(keyHex, target.path, (done, total) => live && setProgress({ done, total }))
+        .then((src) => live && startFrom(src))
+        .catch((e) => {
+          if (!live) return
+          if (e instanceof NoPageError) {
+            setIsNew(true)
+            startFrom('')
+          } else {
+            setLoadError(errorText(e))
+            setPhase('failed')
+          }
+        })
+        .finally(() => {
+          if (live && !listed.current) {
+            listed.current = true
+            void refreshList()
+          }
+        })
+    }
     return () => {
       live = false
     }
     // startFrom only falls back on the colours as they are when the page arrives.
-  }, [keyHex, attempt])
+  }, [keyHex, target])
+
+  /** Opens another page, or one to add, after asking about unpublished changes. */
+  function openPage(p: string, fetch = true) {
+    const next = { path: p, fetch, n: target.n + 1 }
+    if (dirty) setConfirm({ open: next })
+    else setTarget(next)
+  }
+
+  const storedHere = !!list?.pages.some((p) => p.path === path && !p.builtIn)
+  const full = !!list && list.stored >= list.max
+  /** A page the room would have to add, with no room left for it. */
+  const noRoom = !!list && !storedHere && full
+  const canRemove = list ? storedHere && list.max > 0 : path === '/' && !isNew
+  const pages = useMemo(() => {
+    const all = [...(list?.pages ?? [])]
+    if (!all.some((p) => p.path === path)) all.push({ path, chunks: 0, bytes: 0, builtIn: false })
+    return all.sort((a, b) => (a.path === '/' ? -1 : b.path === '/' ? 1 : a.path.localeCompare(b.path)))
+  }, [list, path])
 
   async function publish() {
     setBusy('publish')
     setProgress({ done: 0, total: split.chunks.length })
     try {
-      await publishRoomPage(keyHex, split.chunks, (done, total) => setProgress({ done, total }))
-      toast.success('Page published', { description: `${split.bytes} bytes in ${plural(split.chunks.length, 'packet')}.` })
-      onPublished()
+      await publishRoomPage(keyHex, path, split.chunks, (done, total) => setProgress({ done, total }))
+      toast.success(isNew ? `Added ${path}` : `Published ${path}`, { description: `${split.bytes} bytes in ${plural(split.chunks.length, 'packet')}.` })
+      onPublished(path)
     } catch (e) {
       toast.error('Could not publish the page', { description: `${errorText(e)} Unless every chunk got there, the room still serves its old page.` })
     } finally {
@@ -134,14 +210,20 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
     }
   }
 
-  async function reset() {
-    setBusy('reset')
+  async function remove() {
+    setBusy('remove')
     try {
-      await resetRoomPage(keyHex)
-      toast.success('The room serves its built-in page again')
-      onPublished()
+      await removeRoomPage(keyHex, path)
+      if (path === '/') {
+        toast.success('The room serves its built-in home page again')
+        onPublished('/')
+        return
+      }
+      toast.success(`Deleted ${path}`)
+      setTarget({ path: '/', fetch: true, n: target.n + 1 })
+      void refreshList()
     } catch (e) {
-      toast.error('Could not restore the built-in page', { description: errorText(e) })
+      toast.error(path === '/' ? 'Could not restore the built-in page' : `Could not delete ${path}`, { description: errorText(e) })
     } finally {
       setBusy(null)
     }
@@ -196,12 +278,52 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
   return (
     <div className="@container flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-        <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={working} onClick={() => (dirty ? setConfirm('discard') : onClose())}>
+        <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={working} onClick={() => (dirty ? setConfirm('discard') : onClose(path))}>
           <ArrowLeft className="size-4" /> Done
         </Button>
-        <div className="min-w-0 flex-1 truncate text-sm">
-          Editing <span className="font-mono">/</span>
-          {dirty && <span className="text-muted-foreground"> · not published</span>}
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <DropdownMenu onOpenChange={(o) => o && listState === 'failed' && void refreshList()}>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" className="h-8 max-w-56 min-w-0 gap-1.5 px-2.5" disabled={working} aria-label="Page">
+                <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="truncate font-mono">{path}</span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                {list
+                  ? list.max
+                    ? `This room's pages · ${list.stored} of ${list.max} added`
+                    : 'This room serves one page'
+                  : listState === 'failed'
+                    ? "Couldn't list the room's pages"
+                    : "Listing the room's pages…"}
+              </DropdownMenuLabel>
+              {pages.map((p) => (
+                <DropdownMenuItem key={p.path} className="justify-between gap-3" onClick={() => p.path !== path && openPage(p.path)}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Check className={cn('size-3.5 shrink-0', p.path !== path && 'invisible')} />
+                    <span className="truncate font-mono">{p.path}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {p.path === path && isNew ? 'new' : p.builtIn ? 'built-in' : p.chunks ? plural(p.chunks, 'packet') : ''}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+              {listState === 'failed' && <DropdownMenuItem onClick={() => void refreshList()}>Try listing again</DropdownMenuItem>}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!list || full} onClick={() => setNewOpen(true)}>
+                <Plus className="size-4" /> New page…
+              </DropdownMenuItem>
+              {list && full && (
+                <p className="px-2 pb-1.5 text-xs text-muted-foreground">
+                  {list.max ? `The room keeps ${list.max} pages. Delete one to add another.` : "This room's firmware serves only its home page."}
+                </p>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span className="truncate text-muted-foreground">{[isNew && 'new page', dirty && 'not published'].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="flex rounded-md bg-muted p-0.5 @2xl:hidden" role="group" aria-label="Editor view">
           {(
@@ -222,7 +344,7 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
             </Button>
           ))}
         </div>
-        <Button size="sm" className="h-8" disabled={!ready || working || empty || tooLong} onClick={() => void publish()}>
+        <Button size="sm" className="h-8" disabled={!ready || working || empty || tooLong || noRoom} onClick={() => void publish()}>
           {busy === 'publish' ? (
             <>
               <Loader2 className="size-3.5 animate-spin" /> Sending {Math.min((progress?.done ?? 0) + 1, split.chunks.length)} of {split.chunks.length}…
@@ -238,7 +360,9 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
           {phase === 'loading' ? (
             <>
               <Loader2 className="mx-auto mb-3 size-6 animate-spin text-muted-foreground" />
-              <p className="font-medium">Reading the page from the room…</p>
+              <p className="font-medium">
+                Reading <span className="font-mono">{path}</span> from the room…
+              </p>
               <p className="mt-1 text-sm text-muted-foreground">
                 {progress ? `Chunk ${progress.done} of ${progress.total}` : 'Asking for chunk 1'}. This works from anywhere on the mesh, so it
                 can take a while over several hops.
@@ -246,14 +370,16 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
             </>
           ) : (
             <>
-              <p className="font-medium">Couldn't read the room's page</p>
+              <p className="font-medium">
+                Couldn't read <span className="font-mono">{path}</span>
+              </p>
               <p className="mt-1 text-sm text-muted-foreground">{loadError}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button size="sm" onClick={() => setAttempt((a) => a + 1)}>
+                <Button size="sm" onClick={() => setTarget({ ...target, n: target.n + 1 })}>
                   Try again
                 </Button>
-                {lastSource && (
-                  <Button size="sm" variant="outline" onClick={() => startFrom(lastSource)}>
+                {sourceFor(path) && (
+                  <Button size="sm" variant="outline" onClick={() => startFrom(sourceFor(path)!)}>
                     Start from the page I have
                   </Button>
                 )}
@@ -299,7 +425,23 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
                 <Code className="size-4" />
               </Tool>
               <LinkTool onInsert={insertLink} disabled={working} />
-              <span className="ml-auto hidden px-1 text-xs text-muted-foreground @md:inline">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2" disabled={working}>
+                    <LayoutTemplate className="size-4" /> Templates
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64">
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Start from a template</DropdownMenuLabel>
+                  {PAGE_TEMPLATES.map((t) => (
+                    <DropdownMenuItem key={t.name} className="flex-col items-start gap-0.5" onClick={() => (text.trim() ? setConfirm(t) : applyTemplate(t))}>
+                      <span className="font-medium">{t.name}</span>
+                      <span className="text-xs text-muted-foreground">{t.description}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <span className="ml-auto hidden px-1 text-xs text-muted-foreground @2xl:inline">
                 <span className="font-mono">#</span> heading · <span className="font-mono">*</span> bullet · <span className="font-mono">=&gt;</span> link
               </span>
             </div>
@@ -313,12 +455,20 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
               aria-label="Page text"
               className="min-h-0 flex-1 resize-none bg-transparent px-4 py-3 font-mono text-sm leading-relaxed outline-none placeholder:text-muted-foreground/70"
             />
-            <SizeMeter split={split} longLines={longLines} />
-            <div className="flex shrink-0 justify-end border-t px-2 py-1">
-              <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled={working} onClick={() => setConfirm('reset')}>
-                {busy === 'reset' && <Loader2 className="size-3.5 animate-spin" />} Restore the built-in page
-              </Button>
-            </div>
+            {noRoom && (
+              <p className="shrink-0 border-t px-3 py-2 text-xs text-destructive">
+                The room keeps {list!.max} pages and has no room for this one. Delete a page first.
+              </p>
+            )}
+            <SizeMeter split={split} longLines={longLines} max={chunkMax} />
+            {canRemove && (
+              <div className="flex shrink-0 justify-end border-t px-2 py-1">
+                <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled={working} onClick={() => setConfirm('remove')}>
+                  {busy === 'remove' && <Loader2 className="size-3.5 animate-spin" />}
+                  {path === '/' ? 'Restore the built-in home page' : `Delete ${path}`}
+                </Button>
+              </div>
+            )}
           </section>
           <section className={cn('min-w-0 flex-1 flex-col', pane === 'write' ? 'hidden @2xl:flex' : 'flex')} aria-label="Preview">
             <p className="shrink-0 border-b px-4 py-1.5 text-xs text-muted-foreground">Preview</p>
@@ -334,27 +484,102 @@ export function PageEditor({ keyHex, lastSource, onClose, onPublished }: Props) 
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirm === 'reset' ? 'Restore the built-in page?' : 'Discard your changes?'}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {confirm === 'remove'
+                ? path === '/'
+                  ? 'Restore the built-in home page?'
+                  : `Delete ${path}?`
+                : confirm === 'discard' || (confirm && 'open' in confirm)
+                  ? 'Discard your changes?'
+                  : `Start from the ${confirm?.name} template?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm === 'reset'
-                ? 'The room goes back to the page built into its firmware, and the page you published is deleted from it.'
-                : "Your edits haven't been published, and they'll be lost."}
+              {confirm === 'remove'
+                ? path === '/'
+                  ? 'The room goes back to the home page built into its firmware, and the one you published is deleted from it.'
+                  : 'The room stops serving it, and links to it show "Not found". If the firmware has a built-in page at this path, that one comes back.'
+                : confirm === 'discard' || (confirm && 'open' in confirm)
+                  ? `Your edits to ${path} haven't been published, and they'll be lost.`
+                  : "It replaces the page's text and theme in the editor. The room keeps its page until you publish."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirm === 'reset') void reset()
-                else onClose()
+                if (confirm === 'remove') void remove()
+                else if (confirm === 'discard') onClose(path)
+                else if (confirm && 'open' in confirm) setTarget(confirm.open)
+                else if (confirm) applyTemplate(confirm)
               }}
             >
-              {confirm === 'reset' ? 'Restore' : 'Discard'}
+              {confirm === 'remove' ? (path === '/' ? 'Restore' : 'Delete') : confirm === 'discard' || (confirm && 'open' in confirm) ? 'Discard' : 'Use template'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <NewPageDialog
+        open={newOpen}
+        onOpenChange={setNewOpen}
+        existing={list?.pages.map((p) => p.path) ?? []}
+        onCreate={(p) => {
+          setNewOpen(false)
+          openPage(p, false)
+        }}
+      />
     </div>
+  )
+}
+
+/** Asks for the path of a page to add. */
+function NewPageDialog({ open, onOpenChange, existing, onCreate }: { open: boolean; onOpenChange: (o: boolean) => void; existing: string[]; onCreate: (path: string) => void }) {
+  const [value, setValue] = useState('/')
+  useEffect(() => {
+    if (open) setValue('/')
+  }, [open])
+  const p = value.trim()
+  const problem = !p.startsWith('/')
+    ? 'A path starts with /.'
+    : /\s/.test(p)
+      ? 'A path has no spaces.'
+      : p.length > 24
+        ? 'A path is at most 24 characters.'
+        : existing.includes(p)
+          ? 'The room has a page there already. Pick it from the list to edit it.'
+          : null
+  const ok = !problem && validPagePath(p) && p !== '/'
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (ok) onCreate(p)
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>New page</DialogTitle>
+            <DialogDescription>Readers open it from a link on another page, like <span className="font-mono">=&gt; /news News</span>.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="new-page-path">Path</Label>
+            <Input id="new-page-path" value={value} onChange={(e) => setValue(e.target.value)} placeholder="/news" autoFocus className="font-mono" aria-invalid={!!problem && p !== '/'} />
+            <p className={cn('text-xs', problem && p !== '/' ? 'text-destructive' : 'text-muted-foreground')}>
+              {problem && p !== '/' ? problem : ok ? `Each packet of ${p} holds up to ${chunkBodyMax(p)} bytes: the path takes up room in every one.` : 'Like /news or /map. Shorter paths leave more room for text.'}
+            </p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!ok}>
+              Add page
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -500,11 +725,11 @@ function ThemeBar(props: {
 }
 
 /** How full each packet is, and whether the page fits in the most a room sends. */
-function SizeMeter({ split, longLines }: { split: PageSplit; longLines: number[] }) {
+function SizeMeter({ split, longLines, max }: { split: PageSplit; longLines: number[]; max: number }) {
   const n = split.chunks.length
   const over = n > PAGE_MAX_CHUNKS
   // The page's text with its line breaks, less what three full packets hold: a cut at least this big is needed.
-  const overBy = split.bytes + (n - 1) - (PAGE_MAX_CHUNKS * CHUNK_BODY_MAX + PAGE_MAX_CHUNKS - 1)
+  const overBy = split.bytes + (n - 1) - (PAGE_MAX_CHUNKS * max + PAGE_MAX_CHUNKS - 1)
   const slots = Math.max(n, PAGE_MAX_CHUNKS)
   return (
     <div className="shrink-0 space-y-1.5 border-t px-3 py-2" aria-live="polite">
@@ -512,8 +737,8 @@ function SizeMeter({ split, longLines }: { split: PageSplit; longLines: number[]
         {Array.from({ length: slots }, (_, i) => {
           const used = split.chunks[i] !== undefined ? textBytes(split.chunks[i]) : 0
           return (
-            <div key={i} className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" title={used ? `Packet ${i + 1}: ${used} of ${CHUNK_BODY_MAX} bytes` : `Packet ${i + 1}: not needed`}>
-              <div className={cn('h-full rounded-full', i >= PAGE_MAX_CHUNKS ? 'bg-destructive' : 'bg-primary')} style={{ width: `${(used / CHUNK_BODY_MAX) * 100}%` }} />
+            <div key={i} className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" title={used ? `Packet ${i + 1}: ${used} of ${max} bytes` : `Packet ${i + 1}: not needed`}>
+              <div className={cn('h-full rounded-full', i >= PAGE_MAX_CHUNKS ? 'bg-destructive' : 'bg-primary')} style={{ width: `${(used / max) * 100}%` }} />
             </div>
           )
         })}
@@ -521,7 +746,7 @@ function SizeMeter({ split, longLines }: { split: PageSplit; longLines: number[]
       <p className={cn('text-xs', over ? 'text-destructive' : 'text-muted-foreground')}>
         {over
           ? `Too long: that's ${n} packets, and a room sends ${PAGE_MAX_CHUNKS} at most. Cut at least ${overBy} bytes.`
-          : `${split.bytes} bytes · ${plural(n, 'packet')} of ${PAGE_MAX_CHUNKS} · up to ${CHUNK_BODY_MAX} bytes each`}
+          : `${split.bytes} bytes · ${plural(n, 'packet')} of ${PAGE_MAX_CHUNKS} · up to ${max} bytes each`}
       </p>
       {longLines.length > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-400">
