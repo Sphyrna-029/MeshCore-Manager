@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   collectPages,
   collectRequests,
+  contrast,
   decodeEntities,
   isPageTraffic,
   linkTarget,
   parseChunk,
   parseGemtext,
   parseHtml,
+  pageTheme,
   parsePage,
   requestedPath,
   type MessageLike,
@@ -181,5 +183,36 @@ describe('parsePage', () => {
   it('picks HTML or gemtext from the first character', () => {
     expect(parsePage('  <p>x</p>\n<p>y</p>')).toEqual([{ tag: 'p', children: ['x'] }, { tag: 'p', children: ['y'] }])
     expect(parsePage('# x')).toEqual([{ tag: 'h1', children: ['x'] }])
+  })
+})
+
+describe('pageTheme', () => {
+  it('reads colours and a font, and keeps the line off the page', () => {
+    const src = '%theme bg=#0f1f17 fg=#E6EFE4 accent=#7ee2a8 font=mono\n# Hi\nHello'
+    expect(pageTheme(src)).toEqual({ colors: { bg: '#0f1f17', fg: '#e6efe4', accent: '#7ee2a8' }, font: 'mono' })
+    expect(parsePage(src)).toEqual([{ tag: 'h1', children: ['Hi'] }, { tag: 'p', children: ['Hello'] }])
+  })
+
+  it('expands short hex and works above an HTML page', () => {
+    const src = '%theme bg=#123 font=serif\n<p>Hi</p>'
+    expect(pageTheme(src)).toEqual({ colors: { bg: '#112233', fg: '#ffffff', accent: '#ffffff' }, font: 'serif' })
+    expect(parsePage(src)).toEqual([{ tag: 'p', children: ['Hi'] }])
+  })
+
+  it('ignores anything that is not a hex colour or a known font', () => {
+    expect(pageTheme('%theme bg=red fg=#fff;background:url(x) font=comic')).toBeNull()
+    expect(pageTheme('%theme bg=#fff fg=url(http://x/a.png)')?.colors?.fg).toBe('#000000')
+    expect(pageTheme('%themes bg=#000')).toBeNull()
+    expect(pageTheme('# No theme\n%theme is mentioned here')).toBeNull()
+  })
+
+  it('needs a background for colours', () => {
+    expect(pageTheme('%theme fg=#ff0000 font=sans')).toEqual({ font: 'sans' })
+  })
+
+  it('replaces text and accents that are hard to read', () => {
+    const t = pageTheme('%theme bg=#ffffff fg=#eeeeee accent=#ffff00')!
+    expect(t.colors).toEqual({ bg: '#ffffff', fg: '#000000', accent: '#000000' })
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21)
   })
 })

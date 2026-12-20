@@ -122,9 +122,9 @@ const contacts = [
 // Pages the mock Web Room serves. "/" is the page the T-Beam firmware serves, plus a link to an HTML demo.
 const webPages = {
   '/': [
-    '# MeshCore Web\nThis page came from a room server over LoRa in 3 packets. Only radios that hear the room directly get it.',
-    "## How it works\nYour app sends GET /. The room sends each chunk with no repeaters and waits for your radio's ACK before the next.",
-    '## Links\n=> meshcore.io MeshCore\n=> docs.meshcore.io Docs\n=> /html HTML version\n=> / Reload',
+    '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n# MeshCore Pages\nHello, world.\nYour radio heard mine. No internet, no repeaters, just us.',
+    '## How it got here\nYou asked for /. I sent it back in three LoRa packets and waited for your radio to confirm each one.',
+    '## Say hi\nLeave a note in Chat. Everyone who logs in sees it.\n=> meshcore.io MeshCore\n=> /html The HTML version\n=> / Load it again',
   ],
   '/html': [
     '<h1>Hut weather</h1><p>Temp <b>-3&deg;C</b>, wind NW 30 km/h, gusts 52.</p>',

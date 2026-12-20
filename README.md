@@ -63,6 +63,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   only to radios that hear it directly, in chunks of one LoRa packet each. The room's Page view shows it where the
   chat would be, as it arrives: gemtext (`#` headings, `*` bullets, `=>` links) or a small, sanitised subset of HTML.
   Links to other pages send a new request; web links open in your browser. Switch back to Chat from the room's header.
+  A page can set its own look with one line, `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`: hex colours
+  and sans, serif or mono only, applied to the page area, with unreadable text colours replaced.
   The mock radio's Web Room serves two sample pages.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.

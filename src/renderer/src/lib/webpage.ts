@@ -4,7 +4,8 @@
  * A client asks with an ordinary room message, `GET /path`. The room answers with the page in chunks, each a plain
  * message that starts with a header line `~<chunk>/<total> <path>`. Chunk i carries the sender timestamp base + i - 1,
  * so the chunks of one answer share `senderTimestamp - (chunk - 1)`. A body is gemtext-style lines (`# heading`,
- * `* bullet`, `=> link label`, ``` preformatted ```), or a small HTML page when it starts with `<`.
+ * `* bullet`, `=> link label`, ``` preformatted ```), or a small HTML page when it starts with `<`. Either may carry
+ * one `%theme` line for its colours and font (see pageTheme).
  * Rooms send pages only to radios that hear them directly (zero hops).
  *
  * Nothing here produces markup: pages become a tree of allowed tags and text, which the view renders as elements.
@@ -147,9 +148,76 @@ export interface PageElement {
 }
 export type PageNode = string | PageElement
 
-/** A page's source as a tree: HTML when it starts with '<', gemtext otherwise. */
+/** A page's source as a tree: HTML when it starts with '<', gemtext otherwise. Its `%theme` line is not shown. */
 export function parsePage(source: string): PageNode[] {
-  return source.trimStart().startsWith('<') ? parseHtml(source) : parseGemtext(source)
+  const body = source
+    .split('\n')
+    .filter((l) => !THEME_LINE.test(l))
+    .join('\n')
+  return body.trimStart().startsWith('<') ? parseHtml(body) : parseGemtext(body)
+}
+
+// ---------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------
+
+export type PageFont = 'sans' | 'serif' | 'mono'
+
+export interface PageTheme {
+  /** Background, text, and accent (headings, links, bullets): all three, or none. */
+  colors?: { bg: string; fg: string; accent: string }
+  font?: PageFont
+}
+
+const THEME_LINE = /^%theme(?:[ \t]|$)/
+const FONTS: readonly PageFont[] = ['sans', 'serif', 'mono']
+
+/**
+ * A page's look, from its first line like `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`. Colours are hex
+ * only (#rgb or #rrggbb) and fonts one of sans, serif and mono; anything else is ignored. Colours need a background,
+ * and text or an accent too faint to read on it is replaced: text by black or white, the accent by the text colour.
+ */
+export function pageTheme(source: string): PageTheme | null {
+  const line = source.split('\n').find((l) => THEME_LINE.test(l))
+  if (!line) return null
+  const opts = new Map<string, string>()
+  for (const pair of line.slice(6).trim().split(/\s+/)) {
+    const eq = pair.indexOf('=')
+    if (eq > 0) opts.set(pair.slice(0, eq).toLowerCase(), pair.slice(eq + 1))
+  }
+  const theme: PageTheme = {}
+  const font = opts.get('font')?.toLowerCase()
+  if (FONTS.includes(font as PageFont)) theme.font = font as PageFont
+  const bg = hexColor(opts.get('bg'))
+  if (bg) {
+    const asked = hexColor(opts.get('fg'))
+    const fg = asked && contrast(asked, bg) >= 4.5 ? asked : contrast('#000000', bg) >= contrast('#ffffff', bg) ? '#000000' : '#ffffff'
+    const accent = hexColor(opts.get('accent'))
+    theme.colors = { bg, fg, accent: accent && contrast(accent, bg) >= 3 ? accent : fg }
+  }
+  return theme.colors || theme.font ? theme : null
+}
+
+/** `#rgb` or `#rrggbb` as lowercase `#rrggbb`; null for anything else. */
+function hexColor(v: string | undefined): string | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v ?? '')
+  if (!m) return null
+  const h = m[1].toLowerCase()
+  return `#${h.length === 3 ? [...h].map((c) => c + c).join('') : h}`
+}
+
+/** WCAG contrast ratio of two `#rrggbb` colours, 1 to 21. */
+export function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16)
+    const [r, g, bl] = [n >> 16, (n >> 8) & 255, n & 255].map((v) => {
+      const c = v / 255
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
 }
 
 export function parseGemtext(source: string): PageNode[] {

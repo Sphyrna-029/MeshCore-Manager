@@ -1,4 +1,4 @@
-import { createElement, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { createElement, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, ExternalLink, Globe, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,7 @@ import { hopLabel } from '@/lib/meshcore/path'
 import type { Contact } from '@/lib/meshcore/types'
 import { errorText, sendMessage } from '@/lib/session'
 import { cn } from '@/lib/utils'
-import { collectPages, collectRequests, linkTarget, pageRequest, parsePage, type PageNode, type PageTag } from '@/lib/webpage'
+import { collectPages, collectRequests, linkTarget, pageRequest, pageTheme, parsePage, type PageNode, type PageTag, type PageTheme } from '@/lib/webpage'
 
 /** How long a request or a half-loaded page waits before the view says nothing more is coming. */
 const NO_ANSWER_MS = 20_000
@@ -65,6 +65,7 @@ export function PageView({ convKey, contact, messages, canSend }: Props) {
   const loading = waiting || (!!page && !page.complete)
   const now = useTicker(loading)
   const tree = useMemo(() => (page ? parsePage(page.source) : []), [page?.source])
+  const theme = useMemo(() => (page ? pageTheme(page.source) : null), [page?.source])
 
   async function ask(p: string) {
     if (!canSend) return
@@ -131,9 +132,9 @@ export function PageView({ convKey, contact, messages, canSend }: Props) {
         {status}
       </p>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cn('min-h-0 flex-1 overflow-y-auto', theme?.colors && 'bg-background text-foreground')} style={themeVars(theme)}>
         {page ? (
-          <article className={cn('mx-auto max-w-2xl px-5 py-5 text-[15px] break-words transition-opacity', waiting && 'opacity-50')}>
+          <article className={cn('mx-auto max-w-2xl px-5 py-5 text-[15px] break-words transition-opacity', theme?.font && FONT[theme.font], theme?.colors && ACCENTED, waiting && 'opacity-50')}>
             {render(tree, { follow, canSend, top: true })}
             {!page.complete &&
               page.bodies.map((b, i) =>
@@ -164,6 +165,32 @@ export function PageView({ convKey, contact, messages, canSend }: Props) {
       </div>
     </div>
   )
+}
+
+const FONT = { sans: 'font-sans', serif: 'font-serif', mono: 'font-mono' } as const
+/** On a page with its own colours, headings and bullets take its accent. */
+const ACCENTED = '[&_h1]:text-primary [&_h2]:text-primary [&_h3]:text-primary [&_h4]:text-primary marker:text-primary'
+
+/**
+ * A page's own colours, as the app's colour variables for the page area only, so everything in it follows them: the
+ * accent takes the place of the app's link colour, and the muted, border and hover colours are mixed from the page's.
+ * The values are hex colours pageTheme has checked, nothing else.
+ */
+function themeVars(theme: PageTheme | null): CSSProperties | undefined {
+  if (!theme?.colors) return undefined
+  const { bg, fg, accent } = theme.colors
+  const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, ${bg})`
+  return {
+    '--background': bg,
+    '--foreground': fg,
+    '--primary': accent,
+    '--primary-foreground': bg,
+    '--muted': mix(fg, 9),
+    '--muted-foreground': mix(fg, 70),
+    '--border': mix(fg, 20),
+    '--accent': mix(accent, 14),
+    '--accent-foreground': fg,
+  } as CSSProperties
 }
 
 interface Ctx {
