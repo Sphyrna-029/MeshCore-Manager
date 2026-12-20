@@ -71,7 +71,22 @@ interface Ping {
 /** Repeaters, room servers and sensors: nodes you log in to and manage. Their details open as a page, not a side panel. */
 export const isManagedType = (type: number) => type === AdvType.Repeater || type === AdvType.Room || type === AdvType.Sensor
 
-export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: () => void }) {
+export function ContactDetail({
+  keyHex,
+  onClose,
+  panel = false,
+  backLabel = 'Back to contacts',
+  className,
+}: {
+  keyHex: string
+  onClose: () => void
+  /** Always the side panel, even for a repeater, room server or sensor (beside a chat, say). */
+  panel?: boolean
+  /** The phone layout's back button. */
+  backLabel?: string
+  /** Added to the side panel's own classes. */
+  className?: string
+}) {
   const contact = useMesh((s) => s.contacts[keyHex])
   const lastHeard = useMesh((s) => s.lastHeard[keyHex])
   const online = useMesh((s) => s.status === 'connected')
@@ -90,7 +105,7 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
   const clash = clashes.byKey.get(keyHex)
 
   // A managed node gets the whole content area, as a page of tabs; anything else opens beside the list.
-  const page = isManagedType(contact.type)
+  const page = isManagedType(contact.type) && !panel
   const fav = (contact.flags & ContactFlag.Favourite) !== 0
 
   async function run(name: string, fn: () => Promise<void>) {
@@ -435,9 +450,9 @@ export function ContactDetail({ keyHex, onClose }: { keyHex: string; onClose: ()
 
   return (
     // On a phone the details cover the list, with a back button.
-    <aside className="fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto md:w-[400px] md:shrink-0 md:border-l">
+    <aside className={cn('fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto md:w-[400px] md:shrink-0 md:border-l', className)}>
       <div className="box-content flex h-14 shrink-0 items-center gap-3 border-b pt-[env(safe-area-inset-top)] pr-4 pl-1 md:px-4">
-        <Button size="icon" variant="ghost" className="-mr-2 size-10 md:hidden" onClick={onClose} aria-label="Back to contacts">
+        <Button size="icon" variant="ghost" className="-mr-2 size-10 md:hidden" onClick={onClose} aria-label={backLabel}>
           <ChevronLeft className="size-5" />
         </Button>
         {title}

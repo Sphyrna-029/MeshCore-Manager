@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Check, CheckCheck, CircleAlert, Clock, Repeat2, Reply } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -9,15 +10,24 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { db, type StoredMessage } from '@/lib/db'
 import { extractMedia, findUrls, isMediaOnly } from '@/lib/media'
-import { formatClock } from '@/lib/format'
+import { formatClock, relativeTime } from '@/lib/format'
+import { senderKeys } from '@/lib/senders'
 import { hopLabel } from '@/lib/meshcore/path'
 import { resend, errorText } from '@/lib/session'
 import { messageHasRoute, messageRoute, showRoute } from '@/store/route'
 import { useSettings } from '@/store/settings'
-import { isNameless, UNKNOWN_SENDER, useSenderName } from '@/store/notes'
+import { isNameless, UNKNOWN_SENDER, useDisplayName, useSenderName } from '@/store/notes'
+import { useMesh } from '@/store/mesh'
 import { blockAuthor, blockSender } from '@/store/blocks'
 import { useUi } from '@/store/ui'
 import { cn } from '@/lib/utils'
@@ -139,14 +149,7 @@ export const MessageBubble = memo(function MessageBubble({ m, showName, isGroup,
       className={cn('group flex px-4 transition-colors duration-200', out ? 'justify-end' : 'justify-start', showName ? 'mt-3' : 'mt-0.5')}
     >
       <div className={cn('flex max-w-[min(85%,560px)] flex-col md:max-w-[min(72%,560px)]', out ? 'items-end' : 'items-start')}>
-        {showName && isGroup && !out && (
-          <span
-            className="mb-0.5 px-1 text-xs font-medium text-muted-foreground"
-            title={sender !== m.senderName ? `Your nickname for ${m.senderName}` : undefined}
-          >
-            {sender || UNKNOWN_SENDER}
-          </span>
-        )}
+        {showName && isGroup && !out && <SenderName m={m} shown={sender || UNKNOWN_SENDER} />}
         <div className="flex max-w-full items-center gap-1">
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -310,4 +313,68 @@ function jumpTo(id: number | undefined) {
   el.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
   el.classList.add('bg-accent')
   setTimeout(() => el.classList.remove('bg-accent'), 1200)
+}
+
+const NO_KEYS: string[] = []
+const NAME_CLASS = 'mb-0.5 px-1 text-xs font-medium text-muted-foreground'
+
+/**
+ * The sender's name over a channel or room message. When it matches a contact, clicking it opens their details beside
+ * the chat; when several contacts advertise the name, it offers them all.
+ */
+function SenderName({ m, shown }: { m: StoredMessage; shown: string }) {
+  // Room posts name their author by key prefix, so a nameless one can still be found; channel messages only by name.
+  const keys = useMesh(useShallow((s) => (!m.senderKey && isNameless(m.senderName) ? NO_KEYS : senderKeys(m, s.contacts))))
+  const nickname = shown !== m.senderName ? `Your nickname for ${m.senderName}` : undefined
+  if (keys.length === 0) {
+    return (
+      <span className={NAME_CLASS} title={isNameless(m.senderName) ? undefined : 'Not in your contacts'}>
+        {shown}
+      </span>
+    )
+  }
+  const open = (key: string) => useUi.getState().set({ chatDetailKey: key })
+  const button = cn(
+    NAME_CLASS,
+    'rounded-sm underline-offset-2 transition-colors duration-150 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+  )
+  if (keys.length === 1) {
+    return (
+      <button type="button" className={button} title={nickname ?? `Show ${shown}’s details`} onClick={() => open(keys[0])}>
+        {shown}
+      </button>
+    )
+  }
+  const several = `${keys.length} contacts advertise as ${m.senderName}`
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={button} title={several}>
+          {shown}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{several}. Which one?</DropdownMenuLabel>
+        {keys.map((k) => (
+          <SenderChoice key={k} keyHex={k} onPick={() => open(k)} />
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function SenderChoice({ keyHex, onPick }: { keyHex: string; onPick: () => void }) {
+  const contact = useMesh((s) => s.contacts[keyHex])
+  const heard = useMesh((s) => s.lastHeard[keyHex])
+  const name = useDisplayName(keyHex, contact?.name ?? '')
+  const when = heard ? `heard ${relativeTime(heard)}` : contact?.lastAdvert ? `advert ${relativeTime(contact.lastAdvert * 1000)}` : null
+  return (
+    <DropdownMenuItem onClick={onPick} className="flex-col items-start gap-0">
+      <span className="max-w-full truncate">{name}</span>
+      <span className="text-xs text-muted-foreground">
+        <span className="font-mono">{keyHex.slice(0, 8)}</span>
+        {when && ` · ${when}`}
+      </span>
+    </DropdownMenuItem>
+  )
 }

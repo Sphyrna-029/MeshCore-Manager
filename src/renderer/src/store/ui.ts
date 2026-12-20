@@ -9,6 +9,8 @@ interface UiState {
   activeConv: string | null
   /** Contact whose detail panel is open. */
   detailKey: string | null
+  /** Node whose details are open beside the chat, from clicking a sender's name. Closes when the chat changes. */
+  chatDetailKey: string | null
   connectOpen: boolean
   /** The quick switcher (Ctrl+K). */
   switcherOpen: boolean
@@ -24,10 +26,11 @@ export const useUi = create<UiState>()((set) => ({
   view: 'chats',
   activeConv: null,
   detailKey: null,
+  chatDetailKey: null,
   connectOpen: false,
   switcherOpen: false,
   settingsTab: null,
   replyTo: null,
   set: (patch) => set(patch),
-  openConversation: (convKey) => set({ view: 'chats', activeConv: convKey }),
+  openConversation: (convKey) => set((s) => (s.activeConv === convKey ? { view: 'chats' } : { view: 'chats', activeConv: convKey, chatDetailKey: null })),
 }))

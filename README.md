@@ -36,7 +36,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Chats**: direct messages with delivery receipts, retries and flood fallback; channels (public, `#hashtag`,
   private, shared by link or QR) with a count of repeaters heard rebroadcasting; @mentions; replies (hover a message
   in a channel or room and click Reply: it's sent as an @mention, and your copy keeps a quote of the original); room
-  servers; search; drafts; unread counts; desktop notifications. History is stored locally for each radio.
+  servers; search; drafts; unread counts; desktop notifications. History is stored locally for each radio. Click a
+  sender's name in a channel or room to see their contact details beside the chat (if several contacts advertise that
+  name, you pick one).
 - **Emergency channels**: mark a channel as an emergency channel from its chat menu (on this computer only). Its
   messages alert you in red whatever the notification settings: a toast in the app and a system notification that
   makes a sound and stays on screen until you open the chat (on Linux it also gets through Do Not Disturb). The channel
