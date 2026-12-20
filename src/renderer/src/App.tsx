@@ -7,6 +7,7 @@ import { ConnectionBanner } from '@/components/ConnectionBanner'
 import { QuickSwitcher } from '@/components/QuickSwitcher'
 import { MobileTabBar, MobileTopBar } from '@/components/MobileNav'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { usePhoneBack } from '@/hooks/usePhoneBack'
 import { useApplyTheme } from '@/hooks/useTheme'
 import { ChatsView } from '@/features/chats/ChatsView'
 import { ContactsView } from '@/features/contacts/ContactsView'
@@ -25,6 +26,9 @@ import { useSettings } from '@/store/settings'
 import { useUi } from '@/store/ui'
 import { db } from '@/lib/db'
 
+/** Just under a phone screen's 3.5rem header. */
+const PHONE_TOAST_TOP = 'calc(env(safe-area-inset-top) + 4rem)'
+
 export default function App() {
   useApplyTheme()
   const view = useUi((s) => s.view)
@@ -32,6 +36,7 @@ export default function App() {
   // On a phone an open chat takes the whole screen, with a back button in its header.
   const chatOpen = useUi((s) => s.view === 'chats' && !!s.activeConv)
   const bars = mobile && !chatOpen
+  usePhoneBack()
 
   useEffect(() => {
     void loadNotes()
@@ -78,7 +83,11 @@ export default function App() {
       <DevicePicker />
       <PairingDialog />
       <QuickSwitcher />
-      <Toaster position={mobile ? 'top-center' : 'bottom-right'} />
+      {/* On a phone, below the screen's header, so a toast never covers its back button. */}
+      <Toaster
+        position={mobile ? 'top-center' : 'bottom-right'}
+        {...(mobile && { offset: { top: PHONE_TOAST_TOP }, mobileOffset: { top: PHONE_TOAST_TOP } })}
+      />
     </TooltipProvider>
   )
 }

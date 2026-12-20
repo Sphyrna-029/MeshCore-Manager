@@ -45,6 +45,7 @@ import { requestTelemetry } from '@/lib/telemetry'
 import { cn } from '@/lib/utils'
 import { notePathHash, usePathHash } from '@/store/pathHash'
 import { TelemetryHistory } from './TelemetryHistory'
+import { RepeaterChips, RouteNames } from './RepeaterChips'
 
 /** A trace has to come back to us: out along the contact's path, turn around (a repeater at itself), and back. */
 function roundTrip(contact: Contact) {
@@ -221,11 +222,18 @@ export function ContactDetail({
         {splitPath(contact.outPathLen, contact.outPath).length > 0 && (
           <span className="block font-mono text-xs text-muted-foreground">{formatPath(contact.outPathLen, contact.outPath)}</span>
         )}
-        {hasStoredRoute(contact) && (
-          <button className="block text-xs text-primary hover:underline" onClick={() => showRoute(contactRoute(contact))}>
-            Show on map
-          </button>
-        )}
+        <span className="flex gap-3">
+          {hasStoredRoute(contact) && (
+            <button className="text-xs text-primary hover:underline" onClick={() => showRoute(contactRoute(contact))}>
+              Show on map
+            </button>
+          )}
+          {online && (
+            <button className="text-xs text-primary hover:underline" onClick={() => setPathOpen(true)}>
+              {contact.outPathLen === 0xff ? 'Set route' : 'Change'}
+            </button>
+          )}
+        </span>
       </Field>
       <PathHashField contact={contact} keyHex={keyHex} />
       <Field label="Last heard">{relativeTime(lastHeard ?? 0)}</Field>
@@ -270,7 +278,7 @@ export function ContactDetail({
           Trace route
         </Button>
         <Button size="sm" variant="outline" disabled={!online || !!busy} onClick={() => setPathOpen(true)}>
-          Set path…
+          Set route…
         </Button>
         <Button
           size="sm"
@@ -846,51 +854,111 @@ function ShareContactDialog({ contact, onOpenChange }: { contact: Contact | null
   )
 }
 
+/** The route a contact has now, as typed in the route box: hop hashes, comma separated. Empty when direct or flooding. */
+function routeText(contact: Contact): string {
+  return splitPath(contact.outPathLen, contact.outPath)
+    .map((h) => toHex(h))
+    .join(',')
+}
+
+/** Type the repeaters that messages to a contact go through, by hash, or pick them from your repeaters by name. */
 function SetPathDialog({ contact, onOpenChange }: { contact: Contact | null; onOpenChange: (o: boolean) => void }) {
+  const hashMode = useMesh((s) => s.deviceInfo?.pathHashMode ?? 0)
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [shown, setShown] = useState(false)
+  // Each time it opens, start from the route the contact has now.
+  if (!!contact !== shown) {
+    setShown(!!contact)
+    if (contact) {
+      setValue(routeText(contact))
+      setError(null)
+    }
+  }
+  const name = contact ? displayName(toHex(contact.publicKey), contact.name) : ''
+  let hops: string[] | null = null
+  try {
+    const parsed = parsePathString(value)
+    hops = splitPath(parsed.pathLen, parsed.path).map((h) => toHex(h))
+  } catch {
+    // shown when saving
+  }
+  // Repeaters are added at the size of the hashes already typed, or the radio's own.
+  const first = value.split(/[\s,>→-]+/).find(Boolean)
+  const size = first && [2, 4, 6].includes(first.length) ? first.length / 2 : hashMode + 1
+
   return (
-    <Dialog
-      open={!!contact}
-      onOpenChange={(o) => {
-        if (o && contact) setValue(contact.outPathLen === 0xff ? '' : formatPath(contact.outPathLen, contact.outPath).replace(/ → /g, ','))
-        setError(null)
-        onOpenChange(o)
-      }}
-    >
+    <Dialog open={!!contact} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form
-          className="space-y-4"
+          className="min-w-0 space-y-4"
           onSubmit={async (e) => {
             e.preventDefault()
             if (!contact) return
             try {
-              const { pathLen, path } = parsePathString(value === 'Direct' ? '' : value)
+              const { pathLen, path } = parsePathString(value)
               const outPath = new Uint8Array(64)
               outPath.set(path)
               await requireClient().addOrUpdateContact({ ...contact, outPathLen: pathLen, outPath })
               await refreshContact(contact.publicKey)
               onOpenChange(false)
-              toast.success('Path saved')
+              toast.success('Route saved', { description: `Messages to ${name} now go ${pathLen === 0 ? 'direct' : formatPath(pathLen, path)}.` })
             } catch (err) {
               setError(errorText(err))
             }
           }}
         >
           <DialogHeader>
-            <DialogTitle>Set path to {contact && displayName(toHex(contact.publicKey), contact.name)}</DialogTitle>
+            <DialogTitle>Route to {name}</DialogTitle>
             <DialogDescription>
-              Repeater hashes in order, comma separated, e.g. <span className="font-mono">a1,b2,c3</span>. Leave empty for a direct
-              (zero-hop) route.
+              The repeaters messages to {name} go through, in order, by hash: <span className="font-mono">a1,b2,c3</span>. Leave it empty to
+              send direct, with no repeaters.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label htmlFor="path">Path</Label>
-            <Input id="path" value={value} onChange={(e) => setValue(e.target.value)} className="font-mono" autoFocus />
-            {error && <p className="text-xs text-destructive">{error}</p>}
+            <Label htmlFor="path">Route</Label>
+            <Input
+              id="path"
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value)
+                setError(null)
+              }}
+              placeholder="Direct"
+              className="font-mono"
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              autoFocus
+            />
+            {error ? (
+              <p className="text-xs text-destructive">{error}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {hops === null ? 'Hashes are 1, 2 or 3 bytes of hex, all the same size.' : hops.length === 0 ? 'Direct: no repeaters.' : <RouteNames hops={hops} />}
+              </p>
+            )}
           </div>
-          <div className="flex justify-end">
-            <Button type="submit">Save path</Button>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">Add a repeater:</p>
+            <RepeaterChips
+              size={size}
+              className="max-h-36 overflow-y-auto"
+              onPick={(h) => {
+                setValue((v) => {
+                  const t = v.trim().replace(/[\s,]+$/, '')
+                  return t ? `${t},${h}` : h
+                })
+                setError(null)
+              }}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Save route</Button>
           </div>
         </form>
       </DialogContent>

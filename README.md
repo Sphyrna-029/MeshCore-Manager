@@ -47,7 +47,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Emoji and media**: an offline emoji picker, GIF search (GIPHY or Tenor), and inline previews for image, GIF and
   video links.
 - **Contacts**: filters, favourites, a Discovered list for manual-add mode, add by link or signed advert, share by QR,
-  path discovery, trace route, set or reset a path, telemetry, and per-contact telemetry permissions.
+  path discovery, trace route, type a route by hand or pick its repeaters by name, reset a path, telemetry, and
+  per-contact telemetry permissions.
 - **Contact cleanup**: free slots on the radio by removing contacts in bulk, picked by when they were last heard, type
   and route length. Favorites are always kept, and by default so is anyone you've messaged or given a nickname or notes.
 - **Nicknames and notes**: your own name and notes for any contact, kept on this computer only and shown everywhere
@@ -125,7 +126,8 @@ Then choose **Connect → Wi‑Fi** and enter `127.0.0.1`, port `5000`.
 `npm run build:web` writes a static site to `dist/web`. Host it on an HTTPS site (USB, Bluetooth and the service
 worker need HTTPS; `localhost` counts too), then install it with the browser's install button or
 **Settings → App → Install**. To serve it from a subfolder, set the path when building, e.g.
-`BASE_PATH=/MeshCore-Manager/ npm run build:web`.
+`BASE_PATH=/MeshCore-Manager/ npm run build:web`. On a phone, the back button or gesture goes back a screen: from a
+sender's details to the chat, from a chat to the list, and from the other tabs to Chats.
 
 Every push to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`), after the typecheck and tests pass.
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Pause, Play, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Loader2, Pause, Play, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { AdvType, PayloadTypeName, RouteTypeName, StatsType } from '@/lib/meshcore/constants'
+import { PayloadTypeName, RouteTypeName, StatsType } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { parsePathString, pathHashSize, splitPath } from '@/lib/meshcore/path'
 import { buildTraceRoute } from '@/lib/trace'
@@ -18,12 +18,10 @@ import { errorText, requireClient } from '@/lib/session'
 import { formatClock, formatDuration } from '@/lib/format'
 import { useMesh, type RxLogItem } from '@/store/mesh'
 import { useSettings } from '@/store/settings'
-import { displayName, useNotes } from '@/store/notes'
-import { useClashes } from '@/store/clashes'
-import { otherNames } from '@/lib/prefixes'
 import { cn } from '@/lib/utils'
 import { NoiseChart } from './NoiseChart'
 import { TraceTable, LppTable } from '../contacts/ContactDetail'
+import { RepeaterChips } from '../contacts/RepeaterChips'
 
 export function ToolsView() {
   const online = useMesh((s) => s.status === 'connected')
@@ -212,18 +210,11 @@ function detail(i: RxLogItem): string {
 // ---------------------------------------------------------------------------
 
 function TraceTool() {
-  const contacts = useMesh((s) => s.contacts)
   const online = useMesh((s) => s.status === 'connected')
   const hashMode = useMesh((s) => s.deviceInfo?.pathHashMode ?? 0)
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<TraceResult | null>(null)
-  const notes = useNotes((s) => s.notes)
-  const clashes = useClashes()
-  const repeaters = Object.entries(contacts)
-    .filter(([, c]) => c.type === AdvType.Repeater)
-    .map(([key, c]) => ({ key, c, name: displayName(key, c.name, notes) }))
-    .sort((a, b) => a.name.localeCompare(b.name))
   const size = hashMode + 1
 
   async function run() {
@@ -257,34 +248,10 @@ function TraceTool() {
           </Button>
         </div>
       </div>
-      {repeaters.length > 0 && (
-        <div className="space-y-1.5">
-          <p className="text-xs text-muted-foreground">Add a repeater from your contacts:</p>
-          <div className="flex flex-wrap gap-1.5">
-            {repeaters.map(({ key, c, name }) => {
-              const h = toHex(c.publicKey.slice(0, size))
-              const clash = clashes.byKey.get(key)
-              return (
-                <Button
-                  key={key}
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  title={
-                    clash
-                      ? `Shares ${h} with ${otherNames(clash, key, (n) => displayName(n.key, n.name, notes))}, so the trace can't say which one answered`
-                      : undefined
-                  }
-                  onClick={() => setPath((p) => (p.trim() ? `${p.trim()},${h}` : h))}
-                >
-                  {clash && <TriangleAlert className="size-3 text-warning" aria-label="Prefix shared with another repeater" />}
-                  {name} <span className="font-mono text-muted-foreground">{h}</span>
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">Add a repeater from your contacts:</p>
+        <RepeaterChips size={size} onPick={(h) => setPath((p) => (p.trim() ? `${p.trim()},${h}` : h))} />
+      </div>
       {result && <TraceTable trace={result} />}
     </div>
   )
