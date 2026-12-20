@@ -15,6 +15,7 @@ import {
   chunkBodyMax,
   parseWebGet,
   parseWebList,
+  webListCommand,
   requestedPath,
   validPagePath,
   webGetCommand,
@@ -325,6 +326,20 @@ describe('pages at other paths', () => {
       ],
     })
     expect(parseWebList('Err - web commands: web.put, web.get, web.reset')).toBeNull()
+  })
+
+  it('reads a list a room sends in parts', () => {
+    expect(parseWebList('128/128 stored\n/a 1 90\n/b 3 400\nmore 2')).toEqual({
+      stored: 128,
+      max: 128,
+      pages: [
+        { path: '/a', chunks: 1, bytes: 90, builtIn: false },
+        { path: '/b', chunks: 3, bytes: 400, builtIn: false },
+      ],
+      more: 2,
+    })
+    expect(webListCommand(0)).toBe('web.list')
+    expect(webListCommand(13)).toBe('web.list 13')
   })
 })
 

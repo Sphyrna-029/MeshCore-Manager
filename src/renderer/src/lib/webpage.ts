@@ -506,6 +506,8 @@ export const webPutCommand = (index: number, total: number, body: string, path =
 export const webRemoveCommand = (path: string) => (path === '/' ? WEB_RESET_COMMAND : `web.rm ${path}`)
 export const WEB_RESET_COMMAND = 'web.reset'
 export const WEB_LIST_COMMAND = 'web.list'
+/** The rest of a list a room sent in parts: from the page its last reply named with "more <k>". */
+export const webListCommand = (from: number) => (from ? `web.list ${from}` : WEB_LIST_COMMAND)
 
 export interface RoomPageInfo {
   path: string
@@ -520,6 +522,8 @@ export interface RoomPages {
   stored: number
   max: number
   pages: RoomPageInfo[]
+  /** The list goes on: ask for it again from this page. */
+  more?: number
 }
 
 /** A room's reply to `web.list`. Null for anything else. */
@@ -528,11 +532,14 @@ export function parseWebList(reply: string): RoomPages | null {
   const m = /^(\d+)\/(\d+) stored$/.exec(head.trim())
   if (!m) return null
   const pages: RoomPageInfo[] = []
+  let more: number | undefined
   for (const line of lines) {
     const p = /^(\/\S*) (\d+) (\d+)( built-in)?$/.exec(line.trim())
     if (p) pages.push({ path: p[1], chunks: Number(p[2]), bytes: Number(p[3]), builtIn: !!p[4] })
+    const k = /^more (\d+)$/.exec(line.trim())
+    if (k) more = Number(k[1])
   }
-  return { stored: Number(m[1]), max: Number(m[2]), pages }
+  return { stored: Number(m[1]), max: Number(m[2]), pages, ...(more !== undefined && { more }) }
 }
 
 /** A room's reply to `web.get`: one chunk of its home page. Null for an error or a room without web pages. */

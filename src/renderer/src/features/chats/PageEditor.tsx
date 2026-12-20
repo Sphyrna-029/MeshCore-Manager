@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
@@ -21,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { PAGE_TEMPLATES, type PageTemplate } from '@/lib/pageTemplates'
 import { listRoomPages, NoPageError, publishRoomPage, readRoomPage, removeRoomPage } from '@/lib/roomPage'
+import { SITE_TEMPLATES, type SiteTemplate } from '@/lib/siteTemplates'
 import { errorText } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import {
@@ -39,6 +41,7 @@ import {
   type RoomPages,
 } from '@/lib/webpage'
 import { PageDocument } from './PageDocument'
+import { SiteInstallDialog } from './SiteInstallDialog'
 
 interface Colors {
   bg: string
@@ -91,6 +94,8 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
   const [list, setList] = useState<RoomPages | null>(null)
   const [listState, setListState] = useState<'idle' | 'loading' | 'failed'>('idle')
   const [newOpen, setNewOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [site, setSite] = useState<SiteTemplate | null>(null)
 
   const [colorsOn, setColorsOn] = useState(false)
   const [colors, setColors] = useState<Colors>(PRESETS[0].colors)
@@ -282,47 +287,83 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
           <ArrowLeft className="size-4" /> Done
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <DropdownMenu onOpenChange={(o) => o && listState === 'failed' && void refreshList()}>
-            <DropdownMenuTrigger asChild>
+          <Popover
+            open={pickerOpen}
+            onOpenChange={(o) => {
+              setPickerOpen(o)
+              if (o && listState === 'failed') void refreshList()
+            }}
+          >
+            <PopoverTrigger asChild>
               <Button size="sm" variant="outline" className="h-8 max-w-56 min-w-0 gap-1.5 px-2.5" disabled={working} aria-label="Page">
                 <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="truncate font-mono">{path}</span>
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                {list
-                  ? list.max
-                    ? `This room's pages · ${list.stored} of ${list.max} added`
-                    : 'This room serves one page'
-                  : listState === 'failed'
-                    ? "Couldn't list the room's pages"
-                    : "Listing the room's pages…"}
-              </DropdownMenuLabel>
-              {pages.map((p) => (
-                <DropdownMenuItem key={p.path} className="justify-between gap-3" onClick={() => p.path !== path && openPage(p.path)}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Check className={cn('size-3.5 shrink-0', p.path !== path && 'invisible')} />
-                    <span className="truncate font-mono">{p.path}</span>
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {p.path === path && isNew ? 'new' : p.builtIn ? 'built-in' : p.chunks ? plural(p.chunks, 'packet') : ''}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-              {listState === 'failed' && <DropdownMenuItem onClick={() => void refreshList()}>Try listing again</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!list || full} onClick={() => setNewOpen(true)}>
-                <Plus className="size-4" /> New page…
-              </DropdownMenuItem>
-              {list && full && (
-                <p className="px-2 pb-1.5 text-xs text-muted-foreground">
-                  {list.max ? `The room keeps ${list.max} pages. Delete one to add another.` : "This room's firmware serves only its home page."}
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-0">
+              <Command>
+                <CommandInput placeholder="Find a page…" aria-label="Find a page" />
+                <p className="px-3 pt-2 text-xs text-muted-foreground">
+                  {list
+                    ? list.max
+                      ? `This room's pages · ${list.stored} of ${list.max} added`
+                      : 'This room serves one page'
+                    : listState === 'failed'
+                      ? "Couldn't list the room's pages"
+                      : "Listing the room's pages…"}
                 </p>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <CommandList className="max-h-72">
+                  <CommandEmpty>No page by that path.</CommandEmpty>
+                  <CommandGroup>
+                    {pages.map((p) => (
+                      <CommandItem
+                        key={p.path}
+                        value={p.path}
+                        className="justify-between gap-3"
+                        onSelect={() => {
+                          setPickerOpen(false)
+                          if (p.path !== path) openPage(p.path)
+                        }}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Check className={cn('size-3.5 shrink-0', p.path !== path && 'invisible')} />
+                          <span className="truncate font-mono">{p.path}</span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {p.path === path && isNew ? 'new' : p.builtIn ? 'built-in' : p.chunks ? plural(p.chunks, 'packet') : ''}
+                        </span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+                <div className="border-t p-1">
+                  {listState === 'failed' && (
+                    <Button size="sm" variant="ghost" className="w-full justify-start" onClick={() => void refreshList()}>
+                      Try listing again
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-full justify-start"
+                    disabled={!list || full}
+                    onClick={() => {
+                      setPickerOpen(false)
+                      setNewOpen(true)
+                    }}
+                  >
+                    <Plus className="size-4" /> New page…
+                  </Button>
+                  {list && full && (
+                    <p className="px-2 pb-1 text-xs text-muted-foreground">
+                      {list.max ? `The room keeps ${list.max} pages. Delete one to add another.` : "This room's firmware serves only its home page."}
+                    </p>
+                  )}
+                </div>
+              </Command>
+            </PopoverContent>
+          </Popover>
           <span className="truncate text-muted-foreground">{[isNew && 'new page', dirty && 'not published'].filter(Boolean).join(' · ')}</span>
         </div>
         <div className="flex rounded-md bg-muted p-0.5 @2xl:hidden" role="group" aria-label="Editor view">
@@ -431,11 +472,21 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                     <LayoutTemplate className="size-4" /> Templates
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Start from a template</DropdownMenuLabel>
+                <DropdownMenuContent align="start" className="w-72">
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Start this page from a template</DropdownMenuLabel>
                   {PAGE_TEMPLATES.map((t) => (
                     <DropdownMenuItem key={t.name} className="flex-col items-start gap-0.5" onClick={() => (text.trim() ? setConfirm(t) : applyTemplate(t))}>
                       <span className="font-medium">{t.name}</span>
+                      <span className="text-xs text-muted-foreground">{t.description}</span>
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Put a whole site on the room</DropdownMenuLabel>
+                  {SITE_TEMPLATES.map((t) => (
+                    <DropdownMenuItem key={t.name} className="flex-col items-start gap-0.5" onClick={() => setSite(t)}>
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <BookOpen className="size-3.5" /> {t.name} · {t.pages.length} pages
+                      </span>
                       <span className="text-xs text-muted-foreground">{t.description}</span>
                     </DropdownMenuItem>
                   ))}
@@ -518,6 +569,20 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <SiteInstallDialog
+        keyHex={keyHex}
+        site={site}
+        list={list}
+        listFailed={listState === 'failed'}
+        onRetryList={() => void refreshList()}
+        unsaved={dirty ? path : undefined}
+        onClose={() => setSite(null)}
+        onChanged={() => void refreshList()}
+        onDone={() => {
+          setSite(null)
+          onPublished('/')
+        }}
+      />
       <NewPageDialog
         open={newOpen}
         onOpenChange={setNewOpen}

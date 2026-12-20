@@ -276,7 +276,7 @@ function telemetry(c) {
 
 // Pages the Web Room's admin added (web.put), in its 5 slots, and an upload in progress. As the room firmware: a page's
 // chunks go in order, and it changes when the last one arrives. An added page takes the place of a built-in one.
-const WEB_MAX_PAGES = 5
+const WEB_MAX_PAGES = 128 // as the T-Beam (ESP32) firmware
 const webSlots = Array(WEB_MAX_PAGES).fill(null) // { path, chunks }
 const webStage = { path: '', total: 0, count: 0, chunks: [] }
 const storedPage = (path) => webSlots.find((s) => s?.path === path)
@@ -329,11 +329,18 @@ function webCommand(cmd) {
     if (!page) return `Err - no page at ${at.path}`
     return i >= 1 && i <= page.length ? `${i}/${page.length}\n${page[i - 1]}` : `Err - ${at.path} has ${page.length} chunk${page.length === 1 ? '' : 's'}`
   }
-  if (cmd === 'web.list') {
+  if (/^web\.list( \d+)?$/.test(cmd)) {
+    // As the firmware: the pages from the from-th on, as many as fit in a 160-byte reply, then "more <k>" if any are left.
+    const from = Number(cmd.slice(9) || 0)
     const stored = webSlots.filter(Boolean)
-    const lines = [`${stored.length}/${WEB_MAX_PAGES} stored`, ...stored.map((s) => `${s.path} ${s.chunks.length} ${pageBytes(s.chunks)}`)]
-    for (const [path, chunks] of Object.entries(webPages)) if (!storedPage(path)) lines.push(`${path} ${chunks.length} ${pageBytes(chunks)} built-in`)
-    return lines.join('\n')
+    const all = stored.map((s) => `${s.path} ${s.chunks.length} ${pageBytes(s.chunks)}`)
+    for (const [path, chunks] of Object.entries(webPages)) if (!storedPage(path)) all.push(`${path} ${chunks.length} ${pageBytes(chunks)} built-in`)
+    let reply = `${stored.length}/${WEB_MAX_PAGES} stored`
+    for (let i = from; i < all.length; i++) {
+      if (reply.length + 1 + all[i].length + 9 >= 160) return `${reply}\nmore ${i}`
+      reply += `\n${all[i]}`
+    }
+    return reply
   }
   if (cmd.startsWith('web.rm ') || cmd === 'web.reset') {
     const path = cmd === 'web.reset' ? '/' : cmd.slice(7)

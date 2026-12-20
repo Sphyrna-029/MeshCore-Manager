@@ -3,7 +3,7 @@
  * page, these work from anywhere on the mesh: they go the way any console command does.
  */
 import { runCli } from './session'
-import { parseWebGet, parseWebList, WEB_LIST_COMMAND, webGetCommand, webPutCommand, webRemoveCommand, type RoomPages } from './webpage'
+import { parseWebGet, parseWebList, webGetCommand, webListCommand, webPutCommand, webRemoveCommand, type RoomPages } from './webpage'
 
 const NO_WEB = "This room doesn't run the web pages firmware."
 
@@ -57,9 +57,16 @@ export async function removeRoomPage(keyHex: string, path: string): Promise<void
  * an admin can replace: it is listed as such, with room for one.
  */
 export async function listRoomPages(keyHex: string): Promise<RoomPages> {
-  const reply = await runCli(keyHex, WEB_LIST_COMMAND)
+  const reply = await runCli(keyHex, webListCommand(0))
   const list = parseWebList(reply)
-  if (list) return list
+  // A room with many pages sends its list in parts, each ending with where the next one starts.
+  for (let from = list?.more; list && from !== undefined && from > 0; ) {
+    const next = parseWebList(await runCli(keyHex, webListCommand(from)))
+    if (!next) break
+    list.pages.push(...next.pages)
+    from = next.more !== undefined && next.more > from ? next.more : undefined
+  }
+  if (list) return { stored: list.stored, max: list.max, pages: list.pages }
   if (/^Err - web commands: web\.put, web\.get, web\.reset$/.test(reply.trim())) return { stored: 0, max: 0, pages: [{ path: '/', chunks: 0, bytes: 0, builtIn: false }] }
   throw failure(reply)
 }
