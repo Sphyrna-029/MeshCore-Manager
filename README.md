@@ -65,6 +65,10 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   Links to other pages send a new request; web links open in your browser. Switch back to Chat from the room's header.
   A page can set its own look with one line, `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`: hex colours
   and sans, serif or mono only, applied to the page area, with unreadable text colours replaced.
+  Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,
+  bullets, quotes, preformatted text and links, a live preview, and a meter of the page's bytes and packets as you type.
+  Publishing uploads the page with console commands, so it works from anywhere on the mesh; the room only switches to
+  it once every packet has arrived. The mock radio's Web Room can be edited too (log in with `admin`).
   The mock radio's Web Room serves two sample pages.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.

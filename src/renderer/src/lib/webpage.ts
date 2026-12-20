@@ -381,3 +381,119 @@ export function parseHtml(source: string): PageNode[] {
   }
   return root.children
 }
+
+// ---------------------------------------------------------------------------
+// Editing (room admins)
+// ---------------------------------------------------------------------------
+
+/** The most chunks a room serves a page in. */
+export const PAGE_MAX_CHUNKS = 3
+/** The longest chunk of a room's home page: one packet's 155 bytes of text less its header line, `~1/3 /`. */
+export const CHUNK_BODY_MAX = 148
+
+/** A text's size in bytes, as it goes over the air. */
+export const textBytes = (s: string) => new TextEncoder().encode(s).length
+const utf8Len = textBytes
+
+export interface PageSplit {
+  chunks: string[]
+  /** Bytes of page text, counted as the page view and the room count them: without the chunks' header lines. */
+  bytes: number
+  /** 1-based numbers of the lines too long for one chunk, which had to be broken. */
+  longLines: number[]
+}
+
+/**
+ * A page's text in as few chunks as it takes, each at most `max` bytes. Lines stay whole where they fit, since the
+ * line break between two chunks comes back when the page is put together. A line longer than a chunk is broken at a
+ * space (anywhere, with none), and in gemtext the two parts show as two paragraphs.
+ */
+export function splitPage(source: string, max = CHUNK_BODY_MAX): PageSplit {
+  const chunks: string[] = []
+  const longLines: number[] = []
+  let cur: string | null = null
+  source.split('\n').forEach((line, i) => {
+    let rest = line
+    if (utf8Len(rest) > max) longLines.push(i + 1)
+    for (;;) {
+      if (cur !== null) {
+        if (utf8Len(cur) + 1 + utf8Len(rest) <= max) {
+          cur += `\n${rest}`
+          return
+        }
+        chunks.push(cur)
+        cur = null
+      }
+      if (utf8Len(rest) <= max) {
+        cur = rest
+        return
+      }
+      const [head, tail] = breakLine(rest, max)
+      chunks.push(head)
+      rest = tail
+    }
+  })
+  if (cur !== null) chunks.push(cur)
+  return { chunks, bytes: chunks.reduce((n, c) => n + utf8Len(c), 0), longLines }
+}
+
+/** The longest start of a line that fits in `max` bytes, ending before a space if it can, and the rest after it. */
+function breakLine(line: string, max: number): [string, string] {
+  let end = 0
+  let bytes = 0
+  for (const ch of line) {
+    const n = utf8Len(ch)
+    if (bytes + n > max) break
+    bytes += n
+    end += ch.length
+  }
+  const space = line.lastIndexOf(' ', end)
+  return space > 0 ? [line.slice(0, space), line.slice(space + 1)] : [line.slice(0, end), line.slice(end)]
+}
+
+/** A page's theme as written, before any check of its contrast: what the page editor works with. */
+export interface ThemeFields {
+  bg?: string
+  fg?: string
+  accent?: string
+  font?: PageFont
+}
+
+/** A page's source as its `%theme` settings and the rest of its text. */
+export function splitTheme(source: string): { theme: ThemeFields; body: string } {
+  const lines = source.split('\n')
+  const line = lines.find((l) => THEME_LINE.test(l))
+  const theme: ThemeFields = {}
+  for (const pair of line?.slice(6).trim().split(/\s+/) ?? []) {
+    const [key, value = ''] = pair.split('=', 2)
+    const k = key.toLowerCase()
+    if (k === 'bg' || k === 'fg' || k === 'accent') {
+      const c = hexColor(value)
+      if (c) theme[k] = c
+    } else if (k === 'font' && FONTS.includes(value.toLowerCase() as PageFont)) theme.font = value.toLowerCase() as PageFont
+  }
+  return { theme, body: lines.filter((l) => !THEME_LINE.test(l)).join('\n') }
+}
+
+/** The `%theme` line for these settings, as short as it can be (`#abc` for `#aabbcc`), or '' for none. */
+export function themeLine(t: ThemeFields): string {
+  const short = (hex: string) => (/^#(.)\1(.)\2(.)\3$/i.test(hex) ? `#${hex[1]}${hex[3]}${hex[5]}` : hex).toLowerCase()
+  const parts = (['bg', 'fg', 'accent'] as const).flatMap((k) => (t[k] ? [`${k}=${short(t[k])}`] : []))
+  if (t.font) parts.push(`font=${t.font}`)
+  return parts.length ? `%theme ${parts.join(' ')}` : ''
+}
+
+/** Console commands for a room's home page (the room server's web.* commands). */
+export const webGetCommand = (index: number) => `web.get ${index}`
+export const webPutCommand = (index: number, total: number, body: string) => `web.put ${index}/${total}\n${body}`
+export const WEB_RESET_COMMAND = 'web.reset'
+
+/** A room's reply to `web.get`: one chunk of its home page. Null for an error or a room without web pages. */
+export function parseWebGet(reply: string): PageChunk | null {
+  const m = /^(\d{1,2})\/(\d{1,2})\n/.exec(reply)
+  if (!m) return null
+  const index = Number(m[1])
+  const total = Number(m[2])
+  if (index < 1 || index > total || total > MAX_CHUNKS) return null
+  return { index, total, path: '/', body: reply.slice(m[0].length) }
+}

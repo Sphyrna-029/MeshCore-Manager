@@ -381,7 +381,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
 
       {showPage && contact ? (
         <div className="min-h-0 flex-1">
-          <PageView convKey={convKey} contact={contact} messages={messages} canSend={online && !!login && !blocked} />
+          <PageView convKey={convKey} contact={contact} messages={messages} canSend={online && !!login && !blocked} isAdmin={!!login?.isAdmin} />
         </div>
       ) : (
         <div className="relative min-h-0 flex-1">

@@ -5,7 +5,8 @@
 //   node scripts/mock-radio.mjs [port]      (default 5000)
 //
 // Then connect from the app with Wi-Fi/TCP to 127.0.0.1 and that port.
-// Contacts, channels and traffic are made up. Password "admin" logs in as admin on repeaters, an empty password as guest.
+// Contacts, channels and traffic are made up. Password "admin" logs in as admin on repeaters and rooms, an empty password
+// as guest. As the Web Room's admin, the client's page editor can change the page the room serves.
 
 import net from 'node:net'
 import crypto from 'node:crypto'
@@ -119,13 +120,24 @@ const contacts = [
   { ...contact('Test Board', 1, 'testboard', 0x15, null, null, 86400 * 400), stale: true },
   { ...contact('Visitor', 1, 'visitor', 0x2e, [0x3a], null, 86400 * 12), stale: true },
 ]
+/** A page's chunks with {bytes} replaced by the page's own size: its chunks' text, as the client counts it. */
+function withSize(chunks) {
+  let n = 0
+  for (;;) {
+    const out = chunks.map((c) => c.replace('{bytes}', String(n)))
+    const size = out.reduce((sum, c) => sum + Buffer.byteLength(c), 0)
+    if (size === n) return out
+    n = size
+  }
+}
+
 // Pages the mock Web Room serves. "/" is the page the T-Beam firmware serves, plus a link to an HTML demo.
 const webPages = {
-  '/': [
-    '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n# MeshCore Pages\nHello, world.\nYour radio heard mine. No internet, no repeaters, just us.',
-    '## How it got here\nYou asked for /. I sent it back in three LoRa packets and waited for your radio to confirm each one.',
-    '## Say hi\nLeave a note in Chat. Everyone who logs in sees it.\n=> meshcore.io MeshCore\n=> /html The HTML version\n=> / Load it again',
-  ],
+  '/': withSize([
+    '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n# MeshCore Pages\nHello, world.',
+    'This page is {bytes} bytes in 3 packets.',
+    '## Say hi\nLeave a note in Chat.\n=> meshcore.io MeshCore\n=> /html The HTML version\n=> / Load it again',
+  ]),
   '/html': [
     '<h1>Hut weather</h1><p>Temp <b>-3&deg;C</b>, wind NW 30 km/h, gusts 52.</p>',
     '<ul><li>Snow: 10 cm overnight</li><li>Solar: 81%</li></ul><p><a href="/">Home</a> · <a href="docs.meshcore.io">Docs</a></p>',
@@ -262,7 +274,47 @@ function telemetry(c) {
   return lpp.get()
 }
 
+// The Web Room's home page as its admin last uploaded it (web.put), or null for the built-in one, and an upload in
+// progress. As the room firmware: chunks go in order, and the page changes when the last one arrives.
+let webHome = null
+const webStage = { total: 0, count: 0, chunks: [] }
+
+function webCommand(cmd) {
+  if (cmd.startsWith('web.put ')) {
+    const m = /^web\.put (\d+)\/(\d+)([\n ])([\s\S]*)$/.exec(cmd)
+    if (!m) return 'Err - use web.put <i>/<n>, then the text on the next line'
+    const i = Number(m[1])
+    const n = Number(m[2])
+    const body = m[3] === ' ' ? m[4].replace(/\\(n|\\)/g, (_, c) => (c === 'n' ? '\n' : '\\')) : m[4]
+    const len = Buffer.byteLength(body)
+    if (n < 1 || n > 3) return 'Err - a page is 1 to 3 chunks'
+    if (i < 1 || i > n) return `Err - no chunk ${i} in a page of ${n}`
+    if (len > 148) return `Err - chunk ${i} is ${len} bytes, max 148`
+    if (i > 1 && (n !== webStage.total || i > webStage.count + 1)) return `Err - send chunk ${n === webStage.total ? webStage.count + 1 : 1}/${n} first`
+    webStage.chunks[i - 1] = body
+    webStage.total = n
+    webStage.count = i
+    if (i < n) return `OK - ${i}/${n}`
+    webHome = webStage.chunks.slice(0, n)
+    console.log(`Web Room: new home page, ${n} chunk(s)`)
+    return `OK - saved, ${webHome.reduce((sum, c) => sum + Buffer.byteLength(c), 0)} bytes in ${n} packets`
+  }
+  if (/^web\.get( |$)/.test(cmd)) {
+    const home = webHome ?? webPages['/']
+    const i = cmd.length > 7 ? parseInt(cmd.slice(8), 10) : 1
+    return i >= 1 && i <= home.length ? `${i}/${home.length}\n${home[i - 1]}` : `Err - the page has ${home.length} chunks`
+  }
+  if (cmd === 'web.reset') {
+    webHome = null
+    webStage.total = webStage.count = 0
+    return 'OK - serving the built-in page'
+  }
+  return 'Err - web commands: web.put, web.get, web.reset'
+}
+
 function cliReply(cmd, node) {
+  // Only the room's admin may run commands; others get no reply, as from the firmware.
+  if (node?.name === 'Web Room') return logins.get(node.publicKey.toString('hex')) ? (cmd.startsWith('web.') ? webCommand(cmd) : cliReply(cmd)) : ''
   const c = cmd.trim()
   if (node && /^region\b/.test(c) && node.name !== 'Summit Repeater') return regionsOf(node).command(c)
   if (c === 'ver') return 'v1.11.0-mock (Build: 13-Dec-2026)'
@@ -319,7 +371,7 @@ const server = net.createServer((sock) => {
     const m = /^GET (\/\S{0,24})$/.exec(text)
     if (!m) return
     const path = m[1]
-    const chunks = webPages[path] ?? ['# Not found\nThis room serves / and /html.\n=> / Home']
+    const chunks = (path === '/' && webHome) || webPages[path] || ['# Not found\nThis room serves / and /html.\n=> / Home']
     const base = now()
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CHUNK_BODY_MAX,
   collectPages,
   collectRequests,
   contrast,
@@ -11,7 +12,12 @@ import {
   parseHtml,
   pageTheme,
   parsePage,
+  parseWebGet,
   requestedPath,
+  splitPage,
+  splitTheme,
+  themeLine,
+  webPutCommand,
   type MessageLike,
   type PageNode,
 } from './webpage'
@@ -216,3 +222,61 @@ describe('pageTheme', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21)
   })
 })
+
+describe('splitPage', () => {
+  it('keeps lines whole and packs them into as few chunks as it can', () => {
+    const line = 'x'.repeat(60)
+    const s = splitPage([line, line, line, line].join('\n'), 148)
+    expect(s.chunks).toEqual([`${line}\n${line}`, `${line}\n${line}`])
+    expect(s.bytes).toBe(242) // line breaks inside a chunk count; those between chunks don't
+    expect(s.longLines).toEqual([])
+    expect(s.chunks.join('\n')).toBe([line, line, line, line].join('\n'))
+  })
+
+  it('breaks a line longer than a chunk at a space', () => {
+    const words = Array.from({ length: 40 }, (_, i) => `w${i}`).join(' ')
+    const s = splitPage(`# Hi\n${words}`, 50)
+    expect(s.longLines).toEqual([2])
+    expect(s.chunks.every((c) => new TextEncoder().encode(c).length <= 50)).toBe(true)
+    expect(s.chunks.join(' ').replace(/\n/g, ' ')).toBe(`# Hi ${words}`)
+  })
+
+  it('counts bytes, not characters, and never cuts a character in two', () => {
+    const s = splitPage('°'.repeat(30), 25)
+    expect(s.chunks.map((c) => c.length)).toEqual([12, 12, 6])
+    expect(s.bytes).toBe(60)
+  })
+
+  it('packs the room firmware page, hand-split into three chunks, into two', () => {
+    const page = '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n# MeshCore Pages\nHello, world.\nThis page is 194 bytes in 3 packets.\n## Say hi\nLeave a note in Chat.\n=> meshcore.io MeshCore\n=> / Load it again'
+    const s = splitPage(page)
+    expect(s.chunks.length).toBe(2)
+    expect(s.bytes).toBe(utf8(page) - 1)
+  })
+})
+
+describe('theme editing', () => {
+  it('reads the theme as written and writes the shortest line', () => {
+    const { theme, body } = splitTheme('%theme bg=#ffffff fg=#EEE accent=#7ee2a8 font=Serif\n# Hi')
+    expect(theme).toEqual({ bg: '#ffffff', fg: '#eeeeee', accent: '#7ee2a8', font: 'serif' })
+    expect(body).toBe('# Hi')
+    expect(themeLine(theme)).toBe('%theme bg=#fff fg=#eee accent=#7ee2a8 font=serif')
+    expect(themeLine({})).toBe('')
+    expect(themeLine({ font: 'mono' })).toBe('%theme font=mono')
+  })
+})
+
+describe('web commands', () => {
+  it('builds commands and reads web.get replies', () => {
+    expect(webPutCommand(2, 3, '# Hi\nThere')).toBe('web.put 2/3\n# Hi\nThere')
+    expect(parseWebGet('2/3\n# Hi\nThere')).toEqual({ index: 2, total: 3, path: '/', body: '# Hi\nThere' })
+    expect(parseWebGet('Err - the page has 2 chunks')).toBeNull()
+    expect(parseWebGet('Unknown command')).toBeNull()
+  })
+
+  it('fits a full chunk in one command', () => {
+    expect(utf8(webPutCommand(3, 3, 'x'.repeat(CHUNK_BODY_MAX)))).toBe(160)
+  })
+})
+
+const utf8 = (s: string) => new TextEncoder().encode(s).length
