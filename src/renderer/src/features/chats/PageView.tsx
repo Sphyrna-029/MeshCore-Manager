@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, Globe, Pencil, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,8 @@ import { cn } from '@/lib/utils'
 import { collectPages, collectRequests, linkTarget, pageRequest } from '@/lib/webpage'
 import { PageDocument } from './PageDocument'
 import { PageEditor } from './PageEditor'
+import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
+import { keepTrail, usePageTrails } from '@/store/pageTrails'
 
 /** How long a request or a half-loaded page waits before the view says nothing more is coming. */
 const NO_ANSWER_MS = 20_000
@@ -37,9 +39,17 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
   const [editing, setEditing] = useState(false)
   const pages = useMemo(() => collectPages(messages), [messages])
   const requests = useMemo(() => collectRequests(messages), [messages])
-  const [chosen, setChosen] = useState<string | null>(null)
-  const [history, setHistory] = useState<string[]>([])
-  const path = chosen ?? requests.at(-1)?.path ?? pages.at(-1)?.path ?? '/'
+  // Where this room's page view has been. Kept outside the view, so switching to the chat or another conversation keeps
+  // it; rebuilt from the requests sent, after a restart.
+  const kept = usePageTrails((s) => s.rooms[convKey])
+  const fallback = pages.at(-1)?.path ?? '/'
+  const trail = useMemo(() => currentTrail(kept, requests, fallback), [kept, requests, fallback])
+  const path = trail.current
+  useEffect(() => keepTrail(convKey, trail), [convKey, trail])
+  useEffect(() => {
+    usePageTrails.setState({ showing: convKey })
+    return () => usePageTrails.setState((s) => (s.showing === convKey ? { showing: null } : {}))
+  }, [convKey])
 
   const page = pages.findLast((p) => p.path === path)
   const request = requests.findLast((r) => r.path === path)
@@ -56,16 +66,13 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
       toast.error('Could not ask for the page', { description: errorText(e) })
     }
   }
+  /** Goes to a page and asks the room for it; the page shown, asked for again. */
   function go(p: string) {
-    if (p !== path) setHistory((h) => [...h, path])
-    setChosen(p)
+    keepTrail(convKey, visit(trail, p, Date.now()))
     void ask(p)
   }
   function back() {
-    const prev = history.at(-1)
-    if (prev === undefined) return
-    setHistory((h) => h.slice(0, -1))
-    setChosen(prev) // shown from what arrived before; reload asks again
+    keepTrail(convKey, goBack(trail, Date.now())) // shown from what arrived before; reload asks again
   }
   function follow(href: string) {
     const target = linkTarget(href)
@@ -101,10 +108,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
         onClose={(p) => {
           setEditing(false)
           // The page the editor ended on, as last received; reload asks the room again.
-          if (p !== path) {
-            setHistory((h) => [...h, path])
-            setChosen(p)
-          }
+          if (p !== path) keepTrail(convKey, visit(trail, p, Date.now()))
         }}
         onPublished={(p) => {
           setEditing(false)
@@ -122,13 +126,18 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-        <Button size="icon" variant="ghost" className="size-8" aria-label="Back" disabled={!history.length} onClick={back}>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-8"
+          aria-label="Back"
+          title={trail.back.length ? `Back to ${trail.back.at(-1)}` : undefined}
+          disabled={!trail.back.length}
+          onClick={back}
+        >
           <ChevronLeft className="size-4" />
         </Button>
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-muted px-3">
-          <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate font-mono text-sm">{path}</span>
-        </div>
+        <AddressBar path={path} onGo={go} />
         <Button size="icon" variant="ghost" className="size-8" aria-label="Load again" title="Load again" disabled={!canSend} onClick={() => void ask(path)}>
           <RotateCw className={cn('size-4', loading && 'animate-spin [animation-duration:2s]')} />
         </Button>
@@ -158,14 +167,16 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-sm px-6 py-16 text-center">
             <Globe className="mx-auto mb-3 size-8 text-muted-foreground" aria-hidden />
-            <p className="font-medium">{!waiting ? 'No page from this room yet' : request && quiet(request.at) ? 'No page came back' : 'Loading the page…'}</p>
+            <p className="font-medium">
+              {waiting ? (request && quiet(request.at) ? 'No page came back' : 'Loading the page…') : pages.length ? `${path} isn't loaded yet` : 'No page from this room yet'}
+            </p>
             <p className="mt-1 text-sm text-muted-foreground">
               Rooms running the web pages firmware answer <span className="font-mono">GET /</span> with a short page, sent
               only to radios that hear them directly.
             </p>
             {!waiting && (
-              <Button className="mt-4" disabled={!canSend} onClick={() => go('/')}>
-                Load /
+              <Button className="mt-4" disabled={!canSend} onClick={() => go(path)}>
+                Load {path}
               </Button>
             )}
             {isAdmin && (
@@ -181,6 +192,54 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
         </div>
       )}
     </div>
+  )
+}
+
+/** The page's path, which you can type over to go to another page of the room, as in a browser. */
+function AddressBar({ path, onGo }: { path: string; onGo: (path: string) => void }) {
+  /** What's being typed, or null when not editing. */
+  const [draft, setDraft] = useState<string | null>(null)
+  /** Clicking in selects the whole path, as a browser does; the click's mouseup would undo that. */
+  const selecting = useRef(false)
+  return (
+    <form
+      className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-muted px-3 transition-shadow duration-150 focus-within:ring-2 focus-within:ring-ring"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const p = typedPath(draft ?? path)
+        if (!p) {
+          toast.error('Not a page address', { description: 'A page is / and up to 23 more characters, with no spaces, like /art.' })
+          return
+        }
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        onGo(p)
+      }}
+    >
+      <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <input
+        aria-label="Page address"
+        title="Type a page of this room, like /art, and press Enter"
+        value={draft ?? path}
+        onFocus={(e) => {
+          setDraft(path)
+          e.currentTarget.select()
+          selecting.current = true
+        }}
+        onMouseUp={(e) => {
+          if (selecting.current) e.preventDefault()
+          selecting.current = false
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
+        className="h-full min-w-0 flex-1 bg-transparent font-mono text-sm outline-none"
+        autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="go"
+      />
+    </form>
   )
 }
 

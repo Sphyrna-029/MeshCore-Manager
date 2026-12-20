@@ -12,6 +12,12 @@ describe('backStep', () => {
     expect(backStep({ ...home, activeConv: 'ch:1' })).toEqual({ activeConv: null })
   })
 
+  it('goes back a page in a room before closing it', () => {
+    expect(backStep({ ...home, activeConv: 'c:1' }, true)).toBe('page')
+    expect(backStep({ ...home, activeConv: 'c:1', chatDetailKey: 'a1' }, true)).toEqual({ chatDetailKey: null })
+    expect(backStep({ ...home, view: 'contacts' }, true)).toEqual({ view: 'chats' })
+  })
+
   it('leaves the app from the chat list', () => {
     expect(backStep(home)).toBeNull()
     expect(backStep({ ...home, chatDetailKey: 'a1' })).toBeNull()
