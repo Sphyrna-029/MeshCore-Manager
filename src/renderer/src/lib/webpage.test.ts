@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest'
+import {
+  collectPages,
+  collectRequests,
+  decodeEntities,
+  isPageTraffic,
+  linkTarget,
+  parseChunk,
+  parseGemtext,
+  parseHtml,
+  parsePage,
+  requestedPath,
+  type MessageLike,
+  type PageNode,
+} from './webpage'
+
+const chunk = (i: number, n: number, path: string, body: string) => `~${i}/${n} ${path}\n${body}`
+const inMsg = (text: string, senderTimestamp: number, receivedAt: number): MessageLike => ({ direction: 'in', text, senderTimestamp, receivedAt })
+
+/** The text of a tree, for short assertions. */
+const text = (nodes: PageNode[]): string => nodes.map((n) => (typeof n === 'string' ? n : text(n.children))).join('')
+
+describe('requests and chunks', () => {
+  it('reads a page request', () => {
+    expect(requestedPath('GET /')).toBe('/')
+    expect(requestedPath('GET /about')).toBe('/about')
+    expect(requestedPath('get /')).toBeNull()
+    expect(requestedPath('GET / please')).toBeNull()
+    expect(requestedPath('Hello')).toBeNull()
+  })
+
+  it('reads a chunk header', () => {
+    expect(parseChunk(chunk(2, 3, '/', '## How\nbody'))).toEqual({ index: 2, total: 3, path: '/', body: '## How\nbody' })
+    expect(parseChunk('~0/3 /\nx')).toBeNull()
+    expect(parseChunk('~4/3 /\nx')).toBeNull()
+    expect(parseChunk('~1/3 about\nx')).toBeNull()
+    expect(parseChunk('~1/3 /')).toBeNull() // no header line end
+    expect(parseChunk('just a post')).toBeNull()
+  })
+
+  it('tells page traffic from chat', () => {
+    expect(isPageTraffic({ direction: 'in', text: chunk(1, 1, '/', 'x') })).toBe(true)
+    expect(isPageTraffic({ direction: 'out', text: 'GET /' })).toBe(true)
+    expect(isPageTraffic({ direction: 'in', text: 'GET /' })).toBe(false)
+    expect(isPageTraffic({ direction: 'out', text: 'hello' })).toBe(false)
+  })
+})
+
+describe('collectPages', () => {
+  it('groups one answer by timestamp, in chunk order, whatever order they arrive in', () => {
+    const pages = collectPages([
+      inMsg(chunk(2, 3, '/', 'two'), 1001, 20),
+      inMsg(chunk(1, 3, '/', 'one'), 1000, 10),
+      inMsg(chunk(3, 3, '/', 'three'), 1002, 30),
+    ])
+    expect(pages).toHaveLength(1)
+    expect(pages[0]).toMatchObject({ path: '/', total: 3, received: 3, complete: true, firstAt: 10, lastAt: 30, source: 'one\ntwo\nthree', bytes: 11 })
+  })
+
+  it('keeps two answers to the same path apart, and counts a resent chunk once', () => {
+    const pages = collectPages([
+      inMsg(chunk(1, 2, '/', 'old'), 500, 1),
+      inMsg(chunk(1, 2, '/', 'new'), 900, 5),
+      inMsg(chunk(1, 2, '/', 'new'), 900, 6),
+      inMsg(chunk(2, 2, '/', 'tail'), 901, 7),
+    ])
+    expect(pages.map((p) => [p.source, p.received, p.complete])).toEqual([
+      ['old', 1, false],
+      ['new\ntail', 2, true],
+    ])
+  })
+
+  it('ignores posts and our own messages', () => {
+    expect(collectPages([inMsg('hello', 1, 1), { ...inMsg(chunk(1, 1, '/', 'x'), 1, 1), direction: 'out' }])).toEqual([])
+  })
+
+  it('lists requests', () => {
+    expect(
+      collectRequests([
+        { direction: 'out', text: 'GET /b', senderTimestamp: 0, receivedAt: 9, status: 'delivered' },
+        { direction: 'out', text: 'hi', senderTimestamp: 0, receivedAt: 5 },
+        { direction: 'out', text: 'GET /', senderTimestamp: 0, receivedAt: 2, status: 'sent' },
+      ]),
+    ).toEqual([
+      { path: '/', at: 2, status: 'sent' },
+      { path: '/b', at: 9, status: 'delivered' },
+    ])
+  })
+})
+
+describe('linkTarget', () => {
+  it('accepts page paths and web addresses', () => {
+    expect(linkTarget('/about')).toEqual({ kind: 'page', path: '/about' })
+    expect(linkTarget('https://meshcore.io/x?y=1')).toEqual({ kind: 'web', url: 'https://meshcore.io/x?y=1' })
+    expect(linkTarget('docs.meshcore.io')).toEqual({ kind: 'web', url: 'https://docs.meshcore.io' })
+    expect(linkTarget('github.com/meshcore-dev/MeshCore')).toEqual({ kind: 'web', url: 'https://github.com/meshcore-dev/MeshCore' })
+  })
+
+  it('refuses everything else', () => {
+    for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'about', 'mailto:a@b.c', '/a b', 'http://x"onmouseover=1', ''])
+      expect(linkTarget(bad)).toBeNull()
+  })
+})
+
+describe('parseGemtext', () => {
+  it('reads headings, lists, links, quotes and preformatted text', () => {
+    const nodes = parseGemtext('# Title\nText\n* one\n* two\n=> /about About\n=> docs.meshcore.io\n> quote\n```\na|b\n```\n## Sub')
+    expect(nodes).toEqual([
+      { tag: 'h1', children: ['Title'] },
+      { tag: 'p', children: ['Text'] },
+      { tag: 'ul', children: [{ tag: 'li', children: ['one'] }, { tag: 'li', children: ['two'] }] },
+      { tag: 'a', href: '/about', children: ['About'] },
+      { tag: 'a', href: 'docs.meshcore.io', children: ['docs.meshcore.io'] },
+      { tag: 'blockquote', children: ['quote'] },
+      { tag: 'pre', children: ['a|b'] },
+      { tag: 'h2', children: ['Sub'] },
+    ])
+  })
+
+  it('shows a link it cannot follow as text', () => {
+    expect(parseGemtext('=> javascript:alert(1) Click')).toEqual([{ tag: 'span', children: ['Click'] }])
+  })
+
+  it('closes a preformatted block that was cut short', () => {
+    expect(parseGemtext('```\nX')).toEqual([{ tag: 'pre', children: ['X'] }])
+  })
+})
+
+describe('parseHtml', () => {
+  it('keeps allowed structure and decodes entities', () => {
+    expect(parseHtml('<h1>Hi &amp; bye</h1><p>A <b>bold</b> <a href="/x">link</a></p>')).toEqual([
+      { tag: 'h1', children: ['Hi & bye'] },
+      { tag: 'p', children: ['A ', { tag: 'b', children: ['bold'] }, ' ', { tag: 'a', href: '/x', children: ['link'] }] },
+    ])
+  })
+
+  it('drops scripts, styles and frames with their content', () => {
+    const nodes = parseHtml('<p>a</p><script>alert(1)</script><style>p{}</style><iframe src="x">y</iframe><SCRIPT >x</SCRIPT><p>b</p>')
+    expect(nodes).toEqual([
+      { tag: 'p', children: ['a'] },
+      { tag: 'p', children: ['b'] },
+    ])
+  })
+
+  it('drops every attribute but a safe href', () => {
+    const nodes = parseHtml('<p onclick="x()" style="color:red">t</p><a href="javascript:alert(1)">bad</a><a href=\'docs.meshcore.io\' onmouseover=x>ok</a><img src=x onerror=alert(1)>')
+    expect(nodes).toEqual([
+      { tag: 'p', children: ['t'] },
+      { tag: 'span', children: ['bad'] },
+      { tag: 'a', href: 'docs.meshcore.io', children: ['ok'] },
+    ])
+  })
+
+  it('keeps the text of unknown tags and reads structural ones as blocks', () => {
+    expect(parseHtml('<font color=red>red</font><section><p>s</p></section>')).toEqual([
+      'red',
+      { tag: 'div', children: [{ tag: 'p', children: ['s'] }] },
+    ])
+  })
+
+  it('closes list items and paragraphs the way browsers do, and survives broken markup', () => {
+    expect(parseHtml('<ul><li>a<li>b</ul><p>one<p>two')).toEqual([
+      { tag: 'ul', children: [{ tag: 'li', children: ['a'] }, { tag: 'li', children: ['b'] }] },
+      { tag: 'p', children: ['one'] },
+      { tag: 'p', children: ['two'] },
+    ])
+    expect(text(parseHtml('a < b <!-- c --> d </p></div> <br> e'))).toBe('a < b  d  e')
+  })
+
+  it('never nests deeper than its limit', () => {
+    const depth = (nodes: PageNode[]): number => Math.max(0, ...nodes.map((n) => (typeof n === 'string' ? 0 : 1 + depth(n.children))))
+    expect(depth(parseHtml('<div>'.repeat(200) + 'x'))).toBeLessThanOrEqual(25)
+  })
+
+  it('decodes numeric entities and refuses bad code points', () => {
+    expect(decodeEntities('&#65;&#x42;&#xD800;&bogus;')).toBe('AB�&bogus;')
+  })
+})
+
+describe('parsePage', () => {
+  it('picks HTML or gemtext from the first character', () => {
+    expect(parsePage('  <p>x</p>\n<p>y</p>')).toEqual([{ tag: 'p', children: ['x'] }, { tag: 'p', children: ['y'] }])
+    expect(parsePage('# x')).toEqual([{ tag: 'h1', children: ['x'] }])
+  })
+})

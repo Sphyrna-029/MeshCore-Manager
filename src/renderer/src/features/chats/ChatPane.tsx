@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, Globe, MessageSquare, MoreHorizontal, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -36,9 +36,12 @@ import { isNameless } from '@/store/notes'
 import { useUi } from '@/store/ui'
 import { useAutoReplies } from '@/store/autoReplies'
 import { blockId, type BlockedNode } from '@/lib/blocks'
+import { cn } from '@/lib/utils'
+import { isPageTraffic, parseChunk } from '@/lib/webpage'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
+import { PageView } from './PageView'
 import { LoginForm } from '../remote/LoginForm'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
 import { AutoReplyDialog } from '../channels/AutoReplyDialog'
@@ -92,11 +95,17 @@ export function ChatPane({ convKey }: { convKey: string }) {
   /** A direct chat or room you blocked. Its history stays; new messages are ignored. */
   const blocked = useBlockedKey(info?.kind === 'contact' ? info.keyHex : undefined)
 
+  // A room that serves web pages: its page requests and chunks belong to the page view, not the chat.
+  const roomConv = group === 'room'
+  const hasPages = useMemo(() => roomConv && messages.some((m) => m.direction === 'in' && parseChunk(m.text) !== null), [messages, roomConv])
+  const chat = useMemo(() => (roomConv ? visible.filter((m) => !isPageTraffic(m)) : visible), [visible, roomConv])
+  const showPage = roomConv && (conv?.roomView ?? (hasPages ? 'page' : 'chat')) === 'page'
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return visible
-    return visible.filter((m) => m.text.toLowerCase().includes(q) || m.senderName?.toLowerCase().includes(q))
-  }, [visible, search])
+    if (!q) return chat
+    return chat.filter((m) => m.text.toLowerCase().includes(q) || m.senderName?.toLowerCase().includes(q))
+  }, [chat, search])
 
   // Mark read while open and focused.
   useEffect(() => {
@@ -164,6 +173,14 @@ export function ChatPane({ convKey }: { convKey: string }) {
     }
   }
 
+  // Back from the page view, the chat opens at its newest message.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (showPage || !el) return
+    el.scrollTop = el.scrollHeight
+    atBottom.current = true
+  }, [showPage])
+
   const jump = () => {
     const el = scroller.current
     if (el) el.scrollTop = el.scrollHeight
@@ -199,6 +216,12 @@ export function ChatPane({ convKey }: { convKey: string }) {
             .filter(Boolean)
             .join(' · ')
         : 'Not in your contacts'
+
+  async function setRoomView(view: 'page' | 'chat') {
+    setSearch('')
+    setSearchOpen(false)
+    await touchConversation(deviceKey, convKey, () => ({ roomView: view }))
+  }
 
   async function toggleMute() {
     await touchConversation(deviceKey, convKey, (p) => ({ muted: !p.muted }))
@@ -250,7 +273,24 @@ export function ChatPane({ convKey }: { convKey: string }) {
             {subtitle}
           </p>
         </div>
-        {searchOpen ? (
+        {isRoom && (
+          <div className="flex shrink-0 rounded-md bg-muted p-0.5" role="group" aria-label="Room view">
+            {([['page', 'Page', Globe], ['chat', 'Chat', MessageSquare]] as const).map(([view, label, Icon]) => (
+              <Button
+                key={view}
+                size="sm"
+                variant="ghost"
+                aria-pressed={showPage === (view === 'page')}
+                className={cn('h-7 gap-1.5 px-2 text-xs', showPage === (view === 'page') && 'bg-background shadow-sm hover:bg-background')}
+                onClick={() => void setRoomView(view)}
+              >
+                <Icon className="size-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </Button>
+            ))}
+          </div>
+        )}
+        {showPage ? null : searchOpen ? (
           <div className="flex items-center gap-1">
             <Input
               autoFocus
@@ -334,68 +374,76 @@ export function ChatPane({ convKey }: { convKey: string }) {
 
       {isRoom && contact && !login && online && !blocked && (
         <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-4 py-2">
-          <span className="text-sm text-muted-foreground">Log in to receive posts from this room.</span>
+          <span className="text-sm text-muted-foreground">{showPage ? 'Log in to load pages from this room.' : 'Log in to receive posts from this room.'}</span>
           <LoginForm contact={contact} compact />
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
-          <div ref={follow} className="py-4">
-            {filtered.length === 0 && (
-              <p className="mt-10 text-center text-sm text-muted-foreground">
-                {search ? 'No messages match.' : info.kind === 'channel' ? 'No messages in this channel yet.' : 'No messages yet. Say hello.'}
-              </p>
-            )}
-            {filtered.map((m, i) => {
-              const prev = filtered[i - 1]
-              const day = formatDay(m.receivedAt)
-              const newDay = day !== lastDay
-              lastDay = day
-              const showName =
-                newDay ||
-                !prev ||
-                prev.direction !== m.direction ||
-                prev.senderName !== m.senderName ||
-                // Nameless senders can't be told apart, so their messages are never run together as one person's.
-                (isGroup && m.direction === 'in' && isNameless(m.senderName)) ||
-                m.receivedAt - prev.receivedAt > GROUP_GAP_MS
-              return (
-                <Fragment key={m.id}>
-                  {newDay && (
-                    <div className="my-3 flex items-center gap-3 px-4 text-xs text-muted-foreground">
-                      <div className="h-px flex-1 bg-border" />
-                      {day}
-                      <div className="h-px flex-1 bg-border" />
-                    </div>
-                  )}
-                  <MessageBubble m={m} showName={showName} isGroup={isGroup} isPublic={info.isPublic} selfName={selfName} highlight={search || undefined} />
-                </Fragment>
-              )
-            })}
-          </div>
+      {showPage && contact ? (
+        <div className="min-h-0 flex-1">
+          <PageView convKey={convKey} contact={contact} messages={messages} canSend={online && !!login && !blocked} />
         </div>
-        {showJump && (
-          <Button size="sm" variant="outline" className="absolute right-4 bottom-3 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" onClick={jump}>
-            <ArrowDown className="size-4" /> Latest
-          </Button>
-        )}
-      </div>
+      ) : (
+        <div className="relative min-h-0 flex-1">
+          <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+            <div ref={follow} className="py-4">
+              {filtered.length === 0 && (
+                <p className="mt-10 text-center text-sm text-muted-foreground">
+                  {search ? 'No messages match.' : info.kind === 'channel' ? 'No messages in this channel yet.' : 'No messages yet. Say hello.'}
+                </p>
+              )}
+              {filtered.map((m, i) => {
+                const prev = filtered[i - 1]
+                const day = formatDay(m.receivedAt)
+                const newDay = day !== lastDay
+                lastDay = day
+                const showName =
+                  newDay ||
+                  !prev ||
+                  prev.direction !== m.direction ||
+                  prev.senderName !== m.senderName ||
+                  // Nameless senders can't be told apart, so their messages are never run together as one person's.
+                  (isGroup && m.direction === 'in' && isNameless(m.senderName)) ||
+                  m.receivedAt - prev.receivedAt > GROUP_GAP_MS
+                return (
+                  <Fragment key={m.id}>
+                    {newDay && (
+                      <div className="my-3 flex items-center gap-3 px-4 text-xs text-muted-foreground">
+                        <div className="h-px flex-1 bg-border" />
+                        {day}
+                        <div className="h-px flex-1 bg-border" />
+                      </div>
+                    )}
+                    <MessageBubble m={m} showName={showName} isGroup={isGroup} isPublic={info.isPublic} selfName={selfName} highlight={search || undefined} />
+                  </Fragment>
+                )
+              })}
+            </div>
+          </div>
+          {showJump && (
+            <Button size="sm" variant="outline" className="absolute right-4 bottom-3 shadow-[0_2px_8px_rgba(0,0,0,0.08)]" onClick={jump}>
+              <ArrowDown className="size-4" /> Latest
+            </Button>
+          )}
+        </div>
+      )}
 
-      <Composer
-        convKey={convKey}
-        disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}
-        placeholder={
-          !online
-            ? 'Connect a radio to send'
-            : info.kind === 'channel'
-              ? `Message ${info.title}`
-              : isRoom && !login
-                ? 'Log in to post'
-                : `Message ${info.title}`
-        }
-        mentionNames={isGroup ? mentionNames : undefined}
-      />
+      {!showPage && (
+        <Composer
+          convKey={convKey}
+          disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}
+          placeholder={
+            !online
+              ? 'Connect a radio to send'
+              : info.kind === 'channel'
+                ? `Message ${info.title}`
+                : isRoom && !login
+                  ? 'Log in to post'
+                  : `Message ${info.title}`
+          }
+          mentionNames={isGroup ? mentionNames : undefined}
+        />
+      )}
 
       <AutoReplyDialog channel={autoOpen ? (info.channel ?? null) : null} onOpenChange={setAutoOpen} />
       <ShareChannelDialog channel={shareOpen ? (info.channel ?? null) : null} onOpenChange={setShareOpen} />

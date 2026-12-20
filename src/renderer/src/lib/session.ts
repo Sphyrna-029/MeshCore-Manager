@@ -22,6 +22,7 @@ import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 import { notePathHash } from '@/store/pathHash'
 import { useAutoReplies } from '@/store/autoReplies'
 import { pickRule, renderReply, ReplyLimiter, type Incoming } from './autoReply'
+import { parseChunk } from './webpage'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -476,6 +477,12 @@ async function onContactMessage(msg: ContactMessage) {
     return
   }
   const isRoom = contact?.type === AdvType.Room
+  // A chunk of a page the room sent because we asked for it: shown in the room's page view, with no alert.
+  const chunk = isRoom && direction === 'in' ? parseChunk(msg.text) : null
+  if (chunk) {
+    await bumpConversation(convKey, contact!.name, `Page ${chunk.path} · ${chunk.index} of ${chunk.total}`, false, false)
+    return
+  }
   await bumpConversation(convKey, contact?.name ?? senderName, isRoom ? `${senderName}: ${msg.text}` : msg.text, direction === 'in', false)
   if (direction === 'in') {
     notify(

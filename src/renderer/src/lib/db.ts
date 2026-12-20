@@ -68,6 +68,8 @@ export interface ConversationState {
   /** A channel marked as an emergency channel on this computer: its messages alert in red, whatever the notification
    * settings, and stay on screen until the chat is opened. Never muted. */
   emergency?: boolean
+  /** A room's view: its web page or its chat. Unset: the page once the room has sent one, else the chat. */
+  roomView?: 'page' | 'chat'
 }
 
 export interface CachedContact {

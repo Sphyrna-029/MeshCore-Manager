@@ -105,6 +105,8 @@ const contacts = [
   contact('Ridge Repeater', 2, 'ridge', 0x3a, [], { lat: -36.9104, lon: 174.6931 }, 300),
   { ...contact('Harbour Repeater', 2, 'harbour', 0x7c, [0x3a], { lat: -36.8402, lon: 174.8115 }, 900), hashMode: 1 },
   contact('Town Room', 3, 'room', 0x52, [0x3a], { lat: -36.8521, lon: 174.7645 }, 3600),
+  // Runs the web pages firmware and is a direct neighbour: it answers "GET /path" with a page (see webPages).
+  contact('Web Room', 3, 'webroom', 0x5e, [], { lat: -36.8611, lon: 174.7702 }, 900),
   contact('Weather Station', 4, 'weather', 0xe7, [0x9d, 0x7c], { lat: -36.7932, lon: 174.7511 }, 7200),
   // Shares Ridge's one-byte prefix, far to the south-east: routes through 3a are ambiguous.
   contact('Summit Repeater', 2, 'summit', 0x3a, null, { lat: -37.0612, lon: 175.1307 }, 2400),
@@ -117,6 +119,18 @@ const contacts = [
   { ...contact('Test Board', 1, 'testboard', 0x15, null, null, 86400 * 400), stale: true },
   { ...contact('Visitor', 1, 'visitor', 0x2e, [0x3a], null, 86400 * 12), stale: true },
 ]
+// Pages the mock Web Room serves. "/" is the page the T-Beam firmware serves, plus a link to an HTML demo.
+const webPages = {
+  '/': [
+    '# MeshCore Web\nThis page came from a room server over LoRa in 3 packets. Only radios that hear the room directly get it.',
+    "## How it works\nYour app sends GET /. The room sends each chunk with no repeaters and waits for your radio's ACK before the next.",
+    '## Links\n=> meshcore.io MeshCore\n=> docs.meshcore.io Docs\n=> /html HTML version\n=> / Reload',
+  ],
+  '/html': [
+    '<h1>Hut weather</h1><p>Temp <b>-3&deg;C</b>, wind NW 30 km/h, gusts 52.</p>',
+    '<ul><li>Snow: 10 cm overnight</li><li>Solar: 81%</li></ul><p><a href="/">Home</a> · <a href="docs.meshcore.io">Docs</a></p>',
+  ],
+}
 const byPrefix = (p) => contacts.find((c) => c.publicKey.subarray(0, p.length).equals(p))
 // A node floods with its own path hash size: each repeater that relays the packet adds that many bytes of its key.
 const hashSize = (c) => (c.hashMode ?? 0) + 1
@@ -289,15 +303,25 @@ const server = net.createServer((sock) => {
   const echoes = (packets) => packets.slice(1).forEach((p, i) => later(900 * (i + 1), () => rx(p, 2 + Math.random() * 6)))
   // A message heard now is logged and announced. One from the backlog (`heardAgo` seconds ago, while the app was away)
   // just waits in the queue.
-  const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()], heardAgo = 0) => {
+  const queueDm = (from, text, txtType = 0, copies = [from.outPathLen === 0xff ? [0x7c] : [...from.outPath].reverse()], heardAgo = 0, ts = now() - heardAgo) => {
     const payload = Buffer.concat([Buffer.of(self.publicKey[0], from.publicKey[0]), crypto.randomBytes(2 + 32)])
     const size = hashSize(from)
     const packets = copies.map((hops) => w().u8((2 << 2) | 1).u8(pathLenOf(hops.length, size)).bytes(widePath(hops, size)).bytes(payload).get())
     if (!heardAgo) rx(packets[0])
     if (!heardAgo) echoes(packets)
     queue.push(w().u8(Resp.ContactMsgRecvV3).i8(7.5 * 4).u16(0).bytes(from.publicKey.subarray(0, 6))
-      .u8(pathLenOf(copies[0].length, size)).u8(txtType).u32(now() - heardAgo).str(text).get())
+      .u8(pathLenOf(copies[0].length, size)).u8(txtType).u32(ts).str(text).get())
     if (!heardAgo) send(Buffer.of(Push.MsgWaiting))
+  }
+  // The web pages room firmware: "GET /path" is answered with the page's chunks, one plain message each, every chunk
+  // starting "~<chunk>/<total> <path>" and carrying the timestamp of the first chunk plus its index.
+  const servePage = (room, text) => {
+    const m = /^GET (\/\S{0,24})$/.exec(text)
+    if (!m) return
+    const path = m[1]
+    const chunks = webPages[path] ?? ['# Not found\nThis room serves / and /html.\n=> / Home']
+    const base = now()
+    chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
   }
   const queueChannel = (idx, sender, text, copies = [[0x3a]], heardAgo = 0) => {
     const ts = now() - heardAgo
@@ -528,6 +552,7 @@ const server = net.createServer((sock) => {
           const reply = fresh ? cliReply(text, c) : ''
           if (reply) later(1500, () => queueDm(c, reply, 1))
         } else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
+        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0) servePage(c, text)
         return
       }
       case Cmd.SendChannelTxtMsg: {

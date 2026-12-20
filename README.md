@@ -59,6 +59,11 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   contacts, on the map and in the trace tool), lists them under Contacts, Prefix clashes, and shows how many clashes
   each path hash size would leave.
 - **Repeaters and rooms**: log in, then view status, neighbours, telemetry, the access list and a CLI console.
+- **Room web pages**: a room running the web pages room server firmware answers `GET /path` with a short page, sent
+  only to radios that hear it directly, in chunks of one LoRa packet each. The room's Page view shows it where the
+  chat would be, as it arrives: gemtext (`#` headings, `*` bullets, `=>` links) or a small, sanitised subset of HTML.
+  Links to other pages send a new request; web links open in your browser. Switch back to Chat from the room's header.
+  The mock radio's Web Room serves two sample pages.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.
   Messages received while the app is connected keep every copy heard, so you can compare the routes a flood took,
