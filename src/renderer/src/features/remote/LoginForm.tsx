@@ -11,7 +11,7 @@ import type { Contact } from '@/lib/meshcore/types'
 import { cn } from '@/lib/utils'
 import { contactName } from '@/store/notes'
 
-export function LoginForm({ contact, compact, hint }: { contact: Contact; compact?: boolean; hint?: string }) {
+export function LoginForm({ contact, compact, hint, wide }: { contact: Contact; compact?: boolean; hint?: string; /** A full-width button. */ wide?: boolean }) {
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -63,7 +63,7 @@ export function LoginForm({ contact, compact, hint }: { contact: Contact; compac
         <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
         Remember on this computer
       </label>
-      <Button type="submit" size={compact ? 'sm' : 'default'} disabled={busy}>
+      <Button type="submit" size={compact ? 'sm' : 'default'} disabled={busy} className={cn(wide && 'w-full')}>
         {busy && <Loader2 className="size-4 animate-spin" />}
         Log in
       </Button>

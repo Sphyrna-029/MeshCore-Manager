@@ -68,6 +68,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   switch to Chat or another conversation, and after a restart. Switch back to Chat from the room's header.
   A page you've loaded before shows straight away while the room checks whether it changed; if it hasn't, the room
   sends one short packet instead of the whole page. Load again (↻) always fetches the whole page.
+  Until you log in to a room, its login form takes the place of the page and chat. If you've loaded pages from it
+  before, **Offline mode** shows those saved pages and posts without sending anything; links to pages you never
+  loaded are greyed out.
   A page can set its own look with one line, `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`: hex colours
   and sans, serif or mono only, applied to the page area, with unreadable text colours replaced.
   Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,

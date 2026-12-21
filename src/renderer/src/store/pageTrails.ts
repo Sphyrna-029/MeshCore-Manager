@@ -6,9 +6,19 @@ interface PageTrails {
   rooms: Record<string, PageTrail>
   /** The room whose page view is on screen, for the phone's back button. */
   showing: string | null
+  /** Rooms being read in offline mode this session: not logged in, showing what's saved here. */
+  offline: Record<string, true>
 }
 
-export const usePageTrails = create<PageTrails>()(() => ({ rooms: {}, showing: null }))
+export const usePageTrails = create<PageTrails>()(() => ({ rooms: {}, showing: null, offline: {} }))
+
+/** Turns a room's offline mode on or off. */
+export function setOffline(convKey: string, on: boolean) {
+  usePageTrails.setState((s) => {
+    const { [convKey]: _was, ...rest } = s.offline
+    return { offline: on ? { ...rest, [convKey]: true } : rest }
+  })
+}
 
 /** Keeps a room's trail, unless it is unchanged. */
 export function keepTrail(convKey: string, trail: PageTrail) {

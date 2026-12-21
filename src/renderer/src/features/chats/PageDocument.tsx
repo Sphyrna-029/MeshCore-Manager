@@ -28,13 +28,28 @@ const CLASSES: Partial<Record<PageTag, string>> = {
 }
 
 /** A page's text, rendered in its own theme: what the page view shows, and the page editor's preview. */
-export function PageDocument({ source, follow, canSend, faded, children }: { source: string; follow: (href: string) => void; canSend: boolean; faded?: boolean; children?: ReactNode }) {
+export function PageDocument({
+  source,
+  follow,
+  canSend,
+  saved,
+  faded,
+  children,
+}: {
+  source: string
+  follow: (href: string) => void
+  canSend: boolean
+  /** Offline: only links to pages saved here can be followed. */
+  saved?: (path: string) => boolean
+  faded?: boolean
+  children?: ReactNode
+}) {
   const tree = useMemo(() => parsePage(source), [source])
   const theme = useMemo(() => pageTheme(source), [source])
   return (
     <div className={cn('min-h-0 flex-1 overflow-y-auto', theme?.colors && 'bg-background text-foreground')} style={themeVars(theme)}>
       <article className={cn('mx-auto max-w-2xl px-5 py-5 text-[15px] break-words transition-opacity', theme?.font && FONT[theme.font], theme?.colors && ACCENTED, faded && 'opacity-50')}>
-        {render(tree, { follow, canSend, top: true })}
+        {render(tree, { follow, canSend, saved, top: true })}
         {children}
       </article>
     </div>
@@ -70,6 +85,7 @@ function themeVars(theme: PageTheme | null): CSSProperties | undefined {
 interface Ctx {
   follow: (href: string) => void
   canSend: boolean
+  saved?: (path: string) => boolean
   /** Children of the page itself: links there are shown as rows, like gemtext link lines. */
   top: boolean
 }
@@ -93,7 +109,7 @@ function render(nodes: PageNode[], ctx: Ctx): ReactNode[] {
 function PageLink({ href, label, ctx }: { href: string; label: PageNode[]; ctx: Ctx }) {
   const target = linkTarget(href)!
   const isPage = target.kind === 'page'
-  const disabled = isPage && !ctx.canSend
+  const disabled = isPage && !(ctx.saved ? ctx.saved(target.path) : ctx.canSend)
   const where = isPage ? target.path : target.url.replace(/^https?:\/\//, '')
   const onClick = (e: MouseEvent) => {
     e.preventDefault()
@@ -111,7 +127,7 @@ function PageLink({ href, label, ctx }: { href: string; label: PageNode[]; ctx: 
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title={disabled ? 'Connect and log in to load pages' : where}
+      title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : where}
       className="my-1.5 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent disabled:opacity-60"
     >
       <span className="min-w-0 flex-1">

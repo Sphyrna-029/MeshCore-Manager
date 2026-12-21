@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, Globe, MessageSquare, MoreHorizontal, Search, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, Globe, MessageSquare, MoreHorizontal, Search, WifiOff, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -37,12 +37,13 @@ import { useUi } from '@/store/ui'
 import { useAutoReplies } from '@/store/autoReplies'
 import { blockId, type BlockedNode } from '@/lib/blocks'
 import { cn } from '@/lib/utils'
-import { isPageTraffic, parseChunk } from '@/lib/webpage'
+import { collectPages, isPageTraffic, parseChunk } from '@/lib/webpage'
+import { setOffline, usePageTrails } from '@/store/pageTrails'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
 import { PageView } from './PageView'
-import { LoginForm } from '../remote/LoginForm'
+import { RoomLogin } from './RoomLogin'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
 import { AutoReplyDialog } from '../channels/AutoReplyDialog'
 
@@ -100,6 +101,20 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const hasPages = useMemo(() => roomConv && messages.some((m) => m.direction === 'in' && parseChunk(m.text) !== null), [messages, roomConv])
   const chat = useMemo(() => (roomConv ? visible.filter((m) => !isPageTraffic(m)) : visible), [visible, roomConv])
   const showPage = roomConv && (conv?.roomView ?? (hasPages ? 'page' : 'chat')) === 'page'
+  /** Pages with a whole copy saved here, which offline mode can show. */
+  const savedPages = useMemo(
+    () => (roomConv ? new Set(collectPages(messages).filter((p) => p.complete).map((p) => p.path)).size : 0),
+    [messages, roomConv],
+  )
+  // Not logged in to a room: its login form takes the place of the page and chat, unless you chose offline mode, which
+  // shows what's saved here and sends nothing. Logging in ends offline mode.
+  const loggedIn = !!info?.keyHex && !!logins[info.keyHex]
+  const offlineChosen = usePageTrails((s) => !!s.offline[convKey])
+  const offline = roomConv && !loggedIn && !blocked && offlineChosen
+  const gated = roomConv && !loggedIn && !blocked && !offlineChosen
+  useEffect(() => {
+    if (loggedIn && offlineChosen) setOffline(convKey, false)
+  }, [loggedIn, offlineChosen, convKey])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -173,13 +188,13 @@ export function ChatPane({ convKey }: { convKey: string }) {
     }
   }
 
-  // Back from the page view, the chat opens at its newest message.
+  // Back from the page view or the login form, the chat opens at its newest message.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (showPage || !el) return
+    if (showPage || gated || !el) return
     el.scrollTop = el.scrollHeight
     atBottom.current = true
-  }, [showPage])
+  }, [showPage, gated])
 
   const jump = () => {
     const el = scroller.current
@@ -273,7 +288,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             {subtitle}
           </p>
         </div>
-        {isRoom && (
+        {isRoom && !gated && (
           <div className="flex shrink-0 rounded-md bg-muted p-0.5" role="group" aria-label="Room view">
             {([['page', 'Page', Globe], ['chat', 'Chat', MessageSquare]] as const).map(([view, label, Icon]) => (
               <Button
@@ -290,7 +305,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             ))}
           </div>
         )}
-        {showPage ? null : searchOpen ? (
+        {showPage || gated ? null : searchOpen ? (
           <div className="flex items-center gap-1">
             <Input
               autoFocus
@@ -372,16 +387,37 @@ export function ChatPane({ convKey }: { convKey: string }) {
 
       {blocked && <BlockedBar entry={blocked} />}
 
-      {isRoom && contact && !login && online && !blocked && (
-        <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-4 py-2">
-          <span className="text-sm text-muted-foreground">{showPage ? 'Log in to load pages from this room.' : 'Log in to receive posts from this room.'}</span>
-          <LoginForm contact={contact} compact />
+      {offline && (
+        <div className="flex items-center gap-3 border-b bg-muted px-4 py-2">
+          <WifiOff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">Offline mode: saved pages and posts only. Nothing is sent to the room.</span>
+          <Button size="sm" variant="outline" className="h-7 shrink-0" onClick={() => setOffline(convKey, false)}>
+            Log in
+          </Button>
         </div>
       )}
 
-      {showPage && contact ? (
+      {gated && contact ? (
+        <RoomLogin
+          contact={contact}
+          title={info.title}
+          online={online}
+          savedPages={savedPages}
+          onOffline={() => {
+            setOffline(convKey, true)
+            void setRoomView('page')
+          }}
+        />
+      ) : showPage && contact ? (
         <div className="min-h-0 flex-1">
-          <PageView convKey={convKey} contact={contact} messages={messages} canSend={online && !!login && !blocked} isAdmin={!!login?.isAdmin} />
+          <PageView
+            convKey={convKey}
+            contact={contact}
+            messages={messages}
+            canSend={online && !!login && !blocked}
+            isAdmin={!!login?.isAdmin}
+            offline={offline}
+          />
         </div>
       ) : (
         <div className="relative min-h-0 flex-1">
@@ -428,7 +464,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
       )}
 
-      {!showPage && (
+      {!showPage && !gated && (
         <Composer
           convKey={convKey}
           disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}

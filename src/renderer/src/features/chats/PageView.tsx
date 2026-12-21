@@ -29,13 +29,15 @@ interface Props {
   canSend: boolean
   /** Logged in as the room's admin: the page can be edited. */
   isAdmin: boolean
+  /** Offline mode: not logged in, so it shows the pages saved here and asks the room for nothing. */
+  offline?: boolean
 }
 
 /**
  * A room's web page, where its chat would be: the latest answer for the page being viewed, rendered as it arrives,
  * with an address bar to go back and to load the page again. Each link to another page sends a `GET /path` request.
  */
-export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props) {
+export function PageView({ convKey, contact, messages, canSend, isAdmin, offline = false }: Props) {
   const [editing, setEditing] = useState(false)
   const pages = useMemo(() => collectPages(messages), [messages])
   const requests = useMemo(() => collectRequests(messages), [messages])
@@ -51,8 +53,10 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
     return () => usePageTrails.setState((s) => (s.showing === convKey ? { showing: null } : {}))
   }, [convKey])
 
-  const page = pages.findLast((p) => p.path === path)
-  const request = requests.findLast((r) => r.path === path)
+  /** Paths with a whole copy here: the pages offline mode can show. */
+  const saved = useMemo(() => new Set(pages.filter((p) => p.complete).map((p) => p.path)), [pages])
+  const page = (offline && pages.findLast((p) => p.path === path && p.complete)) || pages.findLast((p) => p.path === path)
+  const request = offline ? undefined : requests.findLast((r) => r.path === path)
   /** Asked for again since the room last answered (with the page, or that it's unchanged). */
   const waiting = !!request && (!page || request.at > Math.max(page.firstAt, page.checkedAt ?? 0))
   /** Only asked whether the page we show has changed: it stays as it is while the room checks. Otherwise the old
@@ -63,7 +67,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
 
   /** Asks the room for a page. With a whole copy here, only if it changed, unless `fresh`. */
   async function ask(p: string, fresh = false) {
-    if (!canSend) return
+    if (!canSend || offline) return
     const latest = pages.findLast((x) => x.path === p)
     try {
       await sendMessage(convKey, pageRequest(p, fresh ? undefined : latest?.tag))
@@ -100,11 +104,12 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
     else if (request.status === 'delivered') status = quiet(request.at) ? `No page came back. ${unanswered}` : 'Request delivered. Waiting for the page…'
     else status = 'Asking the room…'
   } else if (page && !page.complete) {
-    status = quiet(page.lastAt) ? `Only ${page.received} of ${page.total} chunks arrived. Load the page again to retry.` : `Receiving chunk ${page.received + 1} of ${page.total}…`
+    status = offline ? `Only ${page.received} of ${page.total} chunks of this page were saved.` : quiet(page.lastAt) ? `Only ${page.received} of ${page.total} chunks arrived. Load the page again to retry.` : `Receiving chunk ${page.received + 1} of ${page.total}…`
   } else if (page) {
     const checked = page.checkedAt && page.checkedAt > page.lastAt ? ` · unchanged, checked ${relativeTime(page.checkedAt)}` : ''
-    status = `${page.total} ${page.total === 1 ? 'chunk' : 'chunks'} · ${page.bytes} bytes · ${relativeTime(page.lastAt)}${checked}`
-  } else status = 'Not loaded yet'
+    const size = `${page.total} ${page.total === 1 ? 'chunk' : 'chunks'} · ${page.bytes} bytes`
+    status = offline ? `Saved copy · ${size} · loaded ${relativeTime(page.lastAt)}${checked}` : `${size} · ${relativeTime(page.lastAt)}${checked}`
+  } else status = offline ? 'Not saved here' : 'Not loaded yet'
   const progress = waiting ? (request?.status === 'delivered' ? 8 : 3) : page ? (page.received / page.total) * 100 : 0
 
   if (editing) {
@@ -159,7 +164,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
       </p>
 
       {page ? (
-        <PageDocument source={page.source} follow={follow} canSend={canSend} faded={waiting && !checking}>
+        <PageDocument source={page.source} follow={follow} canSend={canSend} saved={offline ? (p) => saved.has(p) : undefined} faded={waiting && !checking}>
           {!page.complete &&
             page.bodies.map((b, i) =>
               b === undefined ? (
@@ -176,13 +181,27 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
           <div className="mx-auto max-w-sm px-6 py-16 text-center">
             <Globe className="mx-auto mb-3 size-8 text-muted-foreground" aria-hidden />
             <p className="font-medium">
-              {waiting ? (request && quiet(request.at) ? 'No page came back' : 'Loading the page…') : pages.length ? `${path} isn't loaded yet` : 'No page from this room yet'}
+              {offline
+                ? `${path} isn't saved here`
+                : waiting
+                  ? request && quiet(request.at)
+                    ? 'No page came back'
+                    : 'Loading the page…'
+                  : pages.length
+                    ? `${path} isn't loaded yet`
+                    : 'No page from this room yet'}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Rooms running the web pages firmware answer <span className="font-mono">GET /</span> with a short page, sent
-              only to radios that hear them directly.
+              {offline ? (
+                "You haven't loaded this page before. Log in to ask the room for it."
+              ) : (
+                <>
+                  Rooms running the web pages firmware answer <span className="font-mono">GET /</span> with a short page,
+                  sent only to radios that hear them directly.
+                </>
+              )}
             </p>
-            {!waiting && (
+            {!waiting && !offline && (
               <Button className="mt-4" disabled={!canSend} onClick={() => go(path)}>
                 Load {path}
               </Button>
