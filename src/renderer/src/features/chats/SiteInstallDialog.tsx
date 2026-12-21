@@ -136,7 +136,7 @@ export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList,
     <Dialog open={!!site} onOpenChange={(o) => !o && phase !== 'running' && onClose()}>
       <DialogContent className="sm:max-w-lg" showCloseButton={phase !== 'running'}>
         <DialogHeader>
-          <DialogTitle>{phase === 'review' ? `Put the ${name} on this room?` : phase === 'running' ? `Putting the ${name} on the room` : 'Stopped'}</DialogTitle>
+          <DialogTitle>{phase === 'review' ? 'Upload template' : phase === 'running' ? `Putting the ${name} on the room` : 'Stopped'}</DialogTitle>
           <DialogDescription>
             {pages.length} pages, {packets} packets, {(bytes / 1000).toFixed(1)} kB. Each packet is one command to the room, so over the mesh this takes
             a few minutes. You can stop and carry on later.
@@ -228,7 +228,7 @@ export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList,
                 Cancel
               </Button>
               <Button disabled={!canStart} onClick={start}>
-                {removeOthers && check?.short ? `Delete ${check.others.length} and put it on` : 'Put it on the room'}
+                {removeOthers && check?.short ? `Delete ${check.others.length} and upload` : 'Upload'}
               </Button>
             </>
           )}
