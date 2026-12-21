@@ -6,6 +6,9 @@ import {
   contrast,
   decodeEntities,
   isPageTraffic,
+  pageRequest,
+  pageTag,
+  parseUnchanged,
   linkTarget,
   parseChunk,
   parseGemtext,
@@ -86,6 +89,25 @@ describe('collectPages', () => {
 
   it('ignores posts and our own messages', () => {
     expect(collectPages([inMsg('hello', 1, 1), { ...inMsg(chunk(1, 1, '/', 'x'), 1, 1), direction: 'out' }])).toEqual([])
+  })
+
+  it('marks a copy the room says is unchanged, and only that copy', () => {
+    const tag = pageTag('one\ntwo')
+    const pages = collectPages([
+      inMsg(chunk(1, 2, '/', 'one'), 100, 10),
+      inMsg(chunk(2, 2, '/', 'two'), 101, 11),
+      inMsg(`~= / ${tag}`, 200, 50),
+      inMsg('~= /other 00000000', 300, 60),
+      inMsg(`~= / ${pageTag('something else')}`, 400, 70),
+    ])
+    expect(pages).toHaveLength(1)
+    expect(pages[0]).toMatchObject({ tag, checkedAt: 50, lastAt: 11 })
+  })
+
+  it('lists requests, with the tag of the copy we had', () => {
+    expect(
+      collectRequests([{ direction: 'out', text: 'GET /b 0123abcd', senderTimestamp: 0, receivedAt: 1 }]),
+    ).toEqual([{ path: '/b', tag: '0123abcd', at: 1 }])
   })
 
   it('lists requests', () => {
@@ -340,6 +362,19 @@ describe('pages at other paths', () => {
     })
     expect(webListCommand(0)).toBe('web.list')
     expect(webListCommand(13)).toBe('web.list 13')
+  })
+
+  it('asks only whether a page changed, with a tag the room computes the same way', () => {
+    // SHA-256("hello") starts 2cf24dba; the room hashes the chunks joined with \n, as the page arrives here.
+    expect(pageTag('hello')).toBe('2cf24dba')
+    expect(pageRequest('/t/snr')).toBe('GET /t/snr')
+    expect(pageRequest('/t/snr', 'dce71520')).toBe('GET /t/snr dce71520')
+    expect(requestedPath('GET /t/snr dce71520')).toBe('/t/snr')
+    expect(requestedPath('GET /t/snr nothex!')).toBeNull()
+    expect(parseUnchanged('~= /t/snr dce71520')).toEqual({ path: '/t/snr', tag: 'dce71520' })
+    expect(parseUnchanged('~1/1 /t/snr\nx')).toBeNull()
+    expect(isPageTraffic({ direction: 'in', text: '~= / ff9cca06' })).toBe(true)
+    expect(isPageTraffic({ direction: 'out', text: 'GET / ff9cca06' })).toBe(true)
   })
 })
 

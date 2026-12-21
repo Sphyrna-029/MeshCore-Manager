@@ -22,7 +22,7 @@ import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 import { notePathHash } from '@/store/pathHash'
 import { useAutoReplies } from '@/store/autoReplies'
 import { pickRule, renderReply, ReplyLimiter, type Incoming } from './autoReply'
-import { parseChunk } from './webpage'
+import { parseChunk, parseUnchanged, requestedPath } from './webpage'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -483,6 +483,12 @@ async function onContactMessage(msg: ContactMessage) {
     await bumpConversation(convKey, contact!.name, `Page ${chunk.path} · ${chunk.index} of ${chunk.total}`, false, false)
     return
   }
+  // The room's answer that the page we have is still its page.
+  const same = isRoom && direction === 'in' ? parseUnchanged(msg.text) : null
+  if (same) {
+    await bumpConversation(convKey, contact!.name, `Page ${same.path} · unchanged`, false, false)
+    return
+  }
   await bumpConversation(convKey, contact?.name ?? senderName, isRoom ? `${senderName}: ${msg.text}` : msg.text, direction === 'in', false)
   if (direction === 'in') {
     notify(
@@ -725,7 +731,9 @@ async function sendDirect(keyHex: string, text: string, replyTo?: ReplyRef) {
     replyTo,
     dedupe: `${deviceKey}|${convKey}|${ts}|me|${fnv1a(text)}|${Math.random()}`,
   })
-  await bumpConversation(convKey, contact.name, `You: ${text}`, false, false)
+  // A page request shows as the page asked for, without the tag of the copy we have.
+  const asked = contact.type === AdvType.Room ? requestedPath(text) : null
+  await bumpConversation(convKey, contact.name, asked ? `You: GET ${asked}` : `You: ${text}`, false, false)
   if (id !== null) void deliverDirect(id, contact, text, ts)
 }
 

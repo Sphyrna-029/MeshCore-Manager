@@ -408,12 +408,18 @@ const server = net.createServer((sock) => {
   }
   // The web pages room firmware: "GET /path" is answered with the page's chunks, one plain message each, every chunk
   // starting "~<chunk>/<total> <path>" and carrying the timestamp of the first chunk plus its index.
+  // "GET /path <tag>" from a client that has the page: if the tag (SHA-256 of the text, first 4 bytes in hex) is still the
+  // page's, one "~= <path> <tag>" message instead.
   const servePage = (room, text) => {
-    const m = /^GET (\/\S{0,24})$/.exec(text)
+    const m = /^GET (\/\S{0,24})(?: ([0-9a-f]{8}))?$/.exec(text)
     if (!m) return
     const path = m[1]
     const chunks = servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
     const base = now()
+    if (m[2] && m[2] === crypto.createHash('sha256').update(chunks.join('\n')).digest('hex').slice(0, 8)) {
+      later(1500, () => queueDm(room, `~= ${path} ${m[2]}`, 0, [[]], 0, base))
+      return
+    }
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
   }
   const queueChannel = (idx, sender, text, copies = [[0x3a]], heardAgo = 0) => {

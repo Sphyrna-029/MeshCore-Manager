@@ -53,20 +53,25 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
 
   const page = pages.findLast((p) => p.path === path)
   const request = requests.findLast((r) => r.path === path)
-  /** Asked for again since the latest answer began: that answer is shown faded until the new one comes. */
-  const waiting = !!request && (!page || request.at > page.firstAt)
+  /** Asked for again since the room last answered (with the page, or that it's unchanged). */
+  const waiting = !!request && (!page || request.at > Math.max(page.firstAt, page.checkedAt ?? 0))
+  /** Only asked whether the page we show has changed: it stays as it is while the room checks. Otherwise the old
+   * answer is shown faded until the new one comes. */
+  const checking = waiting && !!request.tag && request.tag === page?.tag
   const loading = waiting || (!!page && !page.complete)
   const now = useTicker(loading)
 
-  async function ask(p: string) {
+  /** Asks the room for a page. With a whole copy here, only if it changed, unless `fresh`. */
+  async function ask(p: string, fresh = false) {
     if (!canSend) return
+    const latest = pages.findLast((x) => x.path === p)
     try {
-      await sendMessage(convKey, pageRequest(p))
+      await sendMessage(convKey, pageRequest(p, fresh ? undefined : latest?.tag))
     } catch (e) {
       toast.error('Could not ask for the page', { description: errorText(e) })
     }
   }
-  /** Goes to a page and asks the room for it; the page shown, asked for again. */
+  /** Goes to a page and asks the room for it, or whether the copy here changed. */
   function go(p: string) {
     keepTrail(convKey, visit(trail, p, Date.now()))
     void ask(p)
@@ -89,13 +94,16 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
         : `and this one is ${hopLabel(contact.outPathLen).toLowerCase()} away`
   let status: string
   if (waiting && request) {
+    const unanswered = `Rooms send pages only to radios that hear them directly, ${notHeard}.`
     if (request.status === 'failed') status = 'The room did not confirm the request.'
-    else if (request.status === 'delivered') status = quiet(request.at) ? `No page came back. Rooms send pages only to radios that hear them directly, ${notHeard}.` : 'Request delivered. Waiting for the page…'
+    else if (checking) status = quiet(request.at) ? `The room didn't answer, so this is the copy from ${relativeTime(page!.lastAt)}. ${unanswered}` : 'Checking for changes…'
+    else if (request.status === 'delivered') status = quiet(request.at) ? `No page came back. ${unanswered}` : 'Request delivered. Waiting for the page…'
     else status = 'Asking the room…'
   } else if (page && !page.complete) {
     status = quiet(page.lastAt) ? `Only ${page.received} of ${page.total} chunks arrived. Load the page again to retry.` : `Receiving chunk ${page.received + 1} of ${page.total}…`
   } else if (page) {
-    status = `${page.total} ${page.total === 1 ? 'chunk' : 'chunks'} · ${page.bytes} bytes · ${relativeTime(page.lastAt)}`
+    const checked = page.checkedAt && page.checkedAt > page.lastAt ? ` · unchanged, checked ${relativeTime(page.checkedAt)}` : ''
+    status = `${page.total} ${page.total === 1 ? 'chunk' : 'chunks'} · ${page.bytes} bytes · ${relativeTime(page.lastAt)}${checked}`
   } else status = 'Not loaded yet'
   const progress = waiting ? (request?.status === 'delivered' ? 8 : 3) : page ? (page.received / page.total) * 100 : 0
 
@@ -138,7 +146,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
           <ChevronLeft className="size-4" />
         </Button>
         <AddressBar path={path} onGo={go} />
-        <Button size="icon" variant="ghost" className="size-8" aria-label="Load again" title="Load again" disabled={!canSend} onClick={() => void ask(path)}>
+        <Button size="icon" variant="ghost" className="size-8" aria-label="Load again" title="Load the whole page again" disabled={!canSend} onClick={() => void ask(path, true)}>
           <RotateCw className={cn('size-4', loading && 'animate-spin [animation-duration:2s]')} />
         </Button>
         {edit}
@@ -151,7 +159,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin }: Props
       </p>
 
       {page ? (
-        <PageDocument source={page.source} follow={follow} canSend={canSend} faded={waiting}>
+        <PageDocument source={page.source} follow={follow} canSend={canSend} faded={waiting && !checking}>
           {!page.complete &&
             page.bodies.map((b, i) =>
               b === undefined ? (

@@ -66,6 +66,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   Links to other pages send a new request; web links open in your browser. Type a path in the address bar, like `/art`,
   to ask for that page. Back returns to the page before, from what already arrived; each room keeps its history while you
   switch to Chat or another conversation, and after a restart. Switch back to Chat from the room's header.
+  A page you've loaded before shows straight away while the room checks whether it changed; if it hasn't, the room
+  sends one short packet instead of the whole page. Load again (↻) always fetches the whole page.
   A page can set its own look with one line, `%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono`: hex colours
   and sans, serif or mono only, applied to the page area, with unreadable text colours replaced.
   Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,

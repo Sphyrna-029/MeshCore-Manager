@@ -8,18 +8,35 @@
  * one `%theme` line for its colours and font (see pageTheme).
  * Rooms send pages only to radios that hear them directly (zero hops).
  *
+ * A client that has a page can send its tag, `GET /path <tag>` (see pageTag). If the room's page is still the same, it
+ * answers with one message, `~= <path> <tag>`, instead of the page. Rooms that predate this send the page anyway.
+ *
  * Nothing here produces markup: pages become a tree of allowed tags and text, which the view renders as elements.
  */
 
-const REQUEST_RE = /^GET (\/\S{0,63})$/
+import { toHex, utf8 } from './meshcore/bytes'
+import { sha256 } from './meshcore/crypto'
+
+const REQUEST_RE = /^GET (\/\S{0,63})(?: ([0-9a-f]{8}))?$/
+const UNCHANGED_RE = /^~= (\/\S{0,63}) ([0-9a-f]{8})$/
 const CHUNK_RE = /^~(\d{1,2})\/(\d{1,2}) (\/\S{0,63})\n/
 const MAX_CHUNKS = 16
 
-export const pageRequest = (path: string) => `GET ${path}`
+/** A page's tag: the first 4 bytes of the SHA-256 of its text, in hex. The room computes the same from its chunks. */
+export const pageTag = (source: string) => toHex(sha256(utf8(source)).subarray(0, 4))
+
+/** Asks for a page; with the tag of the copy we have, the room answers "unchanged" when it still serves that copy. */
+export const pageRequest = (path: string, tag?: string) => (tag ? `GET ${path} ${tag}` : `GET ${path}`)
 
 /** The path of a `GET /path` request, or null for any other text. */
 export function requestedPath(text: string): string | null {
   return REQUEST_RE.exec(text)?.[1] ?? null
+}
+
+/** A room's `~= <path> <tag>`: the page at path is still the copy with that tag. */
+export function parseUnchanged(text: string): { path: string; tag: string } | null {
+  const m = UNCHANGED_RE.exec(text)
+  return m ? { path: m[1], tag: m[2] } : null
 }
 
 export interface PageChunk {
@@ -41,7 +58,7 @@ export function parseChunk(text: string): PageChunk | null {
 
 /** A room message that belongs to the page view rather than the chat: a page chunk in, or a page request out. */
 export function isPageTraffic(m: { direction: 'in' | 'out'; text: string }): boolean {
-  return m.direction === 'in' ? parseChunk(m.text) !== null : requestedPath(m.text) !== null
+  return m.direction === 'in' ? parseChunk(m.text) !== null || parseUnchanged(m.text) !== null : requestedPath(m.text) !== null
 }
 
 export interface MessageLike {
@@ -66,13 +83,20 @@ export interface ServedPage {
   source: string
   /** Bytes of body text that arrived. */
   bytes: number
+  /** A complete page's tag (see pageTag). */
+  tag?: string
+  /** When the room last said this copy is still its page. */
+  checkedAt?: number
 }
 
 /** The answers in a room's messages, oldest first. Duplicate chunks (resends) count once. */
 export function collectPages(messages: MessageLike[]): ServedPage[] {
   const groups = new Map<string, ServedPage>()
+  const checks: { path: string; tag: string; at: number }[] = []
   for (const m of messages) {
     if (m.direction !== 'in') continue
+    const same = parseUnchanged(m.text)
+    if (same) checks.push({ ...same, at: m.receivedAt })
     const c = parseChunk(m.text)
     if (!c) continue
     const key = `${c.path}|${c.total}|${m.senderTimestamp - (c.index - 1)}`
@@ -95,12 +119,21 @@ export function collectPages(messages: MessageLike[]): ServedPage[] {
     const got = p.bodies.filter((b): b is string => b !== undefined)
     p.source = got.join('\n')
     p.bytes = got.reduce((n, b) => n + enc.encode(b).length, 0)
+    if (p.complete) p.tag = pageTag(p.source)
   }
-  return pages.sort((a, b) => a.firstAt - b.firstAt)
+  pages.sort((a, b) => a.firstAt - b.firstAt)
+  // "Unchanged" answers vouch for the latest complete copy with their tag.
+  for (const c of checks) {
+    const p = pages.findLast((x) => x.path === c.path && x.tag === c.tag)
+    if (p) p.checkedAt = Math.max(p.checkedAt ?? 0, c.at)
+  }
+  return pages
 }
 
 export interface PageRequest {
   path: string
+  /** The tag of the copy we had, when we asked the room to answer only if the page changed. */
+  tag?: string
   at: number
   status?: string
 }
@@ -110,8 +143,8 @@ export function collectRequests(messages: MessageLike[]): PageRequest[] {
   const out: PageRequest[] = []
   for (const m of messages) {
     if (m.direction !== 'out') continue
-    const path = requestedPath(m.text)
-    if (path) out.push({ path, at: m.receivedAt, status: m.status })
+    const r = REQUEST_RE.exec(m.text)
+    if (r) out.push({ path: r[1], ...(r[2] && { tag: r[2] }), at: m.receivedAt, status: m.status })
   }
   return out.sort((a, b) => a.at - b.at)
 }
