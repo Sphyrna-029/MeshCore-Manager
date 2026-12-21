@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, BookOpen, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -42,6 +42,7 @@ import {
 } from '@/lib/webpage'
 import { PageDocument } from './PageDocument'
 import { SiteInstallDialog } from './SiteInstallDialog'
+import { DeletePagesDialog } from './DeletePagesDialog'
 
 interface Colors {
   bg: string
@@ -96,6 +97,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
   const [newOpen, setNewOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [site, setSite] = useState<SiteTemplate | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
 
   const [colorsOn, setColorsOn] = useState(false)
   const [colors, setColors] = useState<Colors>(PRESETS[0].colors)
@@ -355,6 +357,18 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                   >
                     <Plus className="size-4" /> New page…
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-full justify-start"
+                    disabled={!list?.pages.some((p) => !p.builtIn)}
+                    onClick={() => {
+                      setPickerOpen(false)
+                      setDeleteOpen(true)
+                    }}
+                  >
+                    <Trash2 className="size-4" /> Delete pages…
+                  </Button>
                   {list && full && (
                     <p className="px-2 pb-1 text-xs text-muted-foreground">
                       {list.max ? `The room keeps ${list.max} pages. Delete one to add another.` : "This room's firmware serves only its home page."}
@@ -581,6 +595,20 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
         onDone={() => {
           setSite(null)
           onPublished('/')
+        }}
+      />
+      <DeletePagesDialog
+        keyHex={keyHex}
+        open={deleteOpen}
+        list={list}
+        listFailed={listState === 'failed'}
+        onRetryList={() => void refreshList()}
+        unsaved={dirty ? path : undefined}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={(paths) => {
+          void refreshList()
+          // The page in the editor went: show the home page (the built-in one, if that went too).
+          if (paths.includes(path)) setTarget({ path: '/', fetch: true, n: target.n + 1 })
         }}
       />
       <NewPageDialog

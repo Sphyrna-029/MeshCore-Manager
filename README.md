@@ -76,7 +76,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,
   bullets, quotes, preformatted text and links, templates to start from (a channel index), a live preview, and a meter
   of the page's bytes and packets as you type. Its page picker lists and searches the room's pages, adds new ones at a
-  path like `/news` (128 on a T-Beam room) and deletes them. The Templates menu can also put a whole wiki on the room:
+  path like `/news` (128 on a T-Beam room) and deletes them: **Delete pages…** ticks any number at once, or a whole
+  section by filtering on `/t`, and deletes them with progress, stop and carry on. The Templates menu can also put a whole wiki on the room:
   128 short pages (start here, rules, channels, network, guides, hardware, troubleshooting, FAQ, glossary, emergency,
   events), nearly all one packet each, with `[brackets]` to fill in. It uploads page by page with progress, and can
   stop and carry on.
