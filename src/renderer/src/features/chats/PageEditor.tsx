@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, BookOpen, Check, ChevronDown, Code, Eye, FileText, Heading1, Heading2, LayoutTemplate, Link2, List, Loader2, PencilLine, Plus, TextQuote, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bold, BookOpen, Check, ChevronDown, CircleHelp, Code, Eye, FileText, Heading1, Heading2, Italic, LayoutTemplate, Link2, List, ListOrdered, Loader2, PencilLine, Plus, TextQuote, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -56,8 +56,8 @@ const PRESETS: Array<{ name: string; colors: Colors; font?: PageFont }> = [
   { name: 'Night', colors: { bg: '#111827', fg: '#e5e7eb', accent: '#60a5fa' }, font: 'sans' },
 ]
 
-/** Prefixes that make a gemtext line a heading, bullet or quote: a line has one at most. */
-const LINE_KIND = /^(#{1,3}\s+|\*\s+|>\s?)/
+/** Prefixes that make a line a heading, list item or quote: a line has one at most. */
+const LINE_KIND = /^(#{1,4}\s+|[*-]\s+|\d{1,3}[.)]\s+|>\s?)/
 
 interface Props {
   keyHex: string
@@ -266,6 +266,36 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
     const block = out.join('\n')
     replaceRange(v, start, end, block, single ? start + block.length : undefined)
   }
+  /** Numbers the lines the selection touches as a list (1. 2. 3.), or takes the numbers off when they all have them. */
+  function toggleNumbered() {
+    const { v, start, end } = selectedLines()
+    const lines = v.slice(start, end).split('\n')
+    const all = lines.every((l) => /^\d{1,3}[.)]\s/.test(l) || (lines.length > 1 && !l.trim()))
+    let n = 0
+    const block = lines.map((l) => (all ? l.replace(/^\d{1,3}[.)]\s+/, '') : lines.length > 1 && !l.trim() ? l : `${++n}. ${l.replace(LINE_KIND, '')}`)).join('\n')
+    replaceRange(v, start, end, block, lines.length === 1 ? start + block.length : undefined)
+  }
+  /** Puts an inline mark (** for bold) around the selection, or takes it off. With nothing selected, it adds a sample. */
+  function toggleMark(mark: string, sample: string) {
+    const el = area.current!
+    const v = el.value
+    let s = el.selectionStart
+    let e = el.selectionEnd
+    // Spaces at either end stay outside: "** bold**" isn't bold.
+    while (s < e && /\s/.test(v[s])) s++
+    while (e > s && /\s/.test(v[e - 1])) e--
+    const m = mark.length
+    // Italic (*) around bold (**x**) is part of the bold, not a mark of its own.
+    const marked = v.slice(s - m, s) === mark && v.slice(e, e + m) === mark && !(m === 1 && v[s - 2] === '*' && v[e + 1] === '*' && v[s - 3] !== '*')
+    const inner = s === e && !marked ? sample : v.slice(s, e)
+    const next = marked ? v.slice(0, s - m) + inner + v.slice(e + m) : v.slice(0, s) + mark + inner + mark + v.slice(e)
+    const from = marked ? s - m : s + m
+    setText(next)
+    requestAnimationFrame(() => {
+      area.current?.focus()
+      area.current?.setSelectionRange(from, from + inner.length)
+    })
+  }
   function togglePre() {
     const { v, start, end } = selectedLines()
     const lines = v.slice(start, end).split('\n')
@@ -470,8 +500,17 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
               <Tool label="Subheading" onClick={() => toggleLines('## ')} disabled={working}>
                 <Heading2 className="size-4" />
               </Tool>
+              <Tool label="Bold (Ctrl+B)" onClick={() => toggleMark('**', 'bold')} disabled={working}>
+                <Bold className="size-4" />
+              </Tool>
+              <Tool label="Italic (Ctrl+I)" onClick={() => toggleMark('*', 'italic')} disabled={working}>
+                <Italic className="size-4" />
+              </Tool>
               <Tool label="Bullet list" onClick={() => toggleLines('* ')} disabled={working}>
                 <List className="size-4" />
+              </Tool>
+              <Tool label="Numbered list" onClick={toggleNumbered} disabled={working}>
+                <ListOrdered className="size-4" />
               </Tool>
               <Tool label="Quote" onClick={() => toggleLines('> ')} disabled={working}>
                 <TextQuote className="size-4" />
@@ -480,6 +519,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                 <Code className="size-4" />
               </Tool>
               <LinkTool onInsert={insertLink} disabled={working} />
+              <FormattingHelp />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2" disabled={working}>
@@ -507,16 +547,24 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="ml-auto hidden px-1 text-xs text-muted-foreground @2xl:inline">
-                <span className="font-mono">#</span> heading · <span className="font-mono">*</span> bullet · <span className="font-mono">=&gt;</span> link
+                <span className="font-mono">#</span> heading · <span className="font-mono">**</span>bold<span className="font-mono">**</span> · <span className="font-mono">=&gt;</span> link
               </span>
             </div>
             <textarea
               ref={area}
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+                const key = e.key.toLowerCase()
+                if (key !== 'b' && key !== 'i') return
+                e.preventDefault()
+                if (key === 'b') toggleMark('**', 'bold')
+                else toggleMark('*', 'italic')
+              }}
               disabled={working}
               spellCheck
-              placeholder={'# A heading\nA line of text is a paragraph.\n* A bullet\n=> meshcore.io A link'}
+              placeholder={'# A heading\nA line of text is a paragraph, with **bold** and *italic*.\n* A bullet\n=> meshcore.io A link'}
               aria-label="Page text"
               className="min-h-0 flex-1 resize-none bg-transparent px-4 py-3 font-mono text-sm leading-relaxed outline-none placeholder:text-muted-foreground/70"
             />
@@ -684,6 +732,51 @@ function compose(colorsOn: boolean, colors: Colors, font: PageFont | undefined, 
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** What can go in a page: one line each, as typed and what it does. */
+const SYNTAX: [string, string][] = [
+  ['# Heading', 'a heading; ## to #### are smaller'],
+  ['**bold**', 'bold, inside any line'],
+  ['*italic*', 'italic; _italic_ works too'],
+  ['~~struck~~', 'crossed out'],
+  ['`code`', 'code, kept as typed'],
+  ['=> /page Label', 'a link on its own line'],
+  ['[label](/page)', 'a link inside a line'],
+  ['* item', 'a bullet; - item too'],
+  ['1. item', 'a numbered list'],
+  ['> quote', 'a quote'],
+  ['---', 'a line across the page'],
+  ['| a | b |', 'a table row'],
+  ['|---|---|', 'after the first row, makes it the header'],
+  ['```', 'before and after preformatted text'],
+  ['\\*', 'shows a mark as typed'],
+]
+
+function FormattingHelp() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="icon" variant="ghost" className="size-8" title="Formatting help" aria-label="Formatting help" onMouseDown={(e) => e.preventDefault()}>
+          <CircleHelp className="size-4" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-3">
+        <p className="mb-2 text-sm font-medium">Formatting</p>
+        <table className="w-full text-xs">
+          <tbody>
+            {SYNTAX.map(([typed, does]) => (
+              <tr key={typed} className="align-top">
+                <td className="py-1 pr-3 font-mono whitespace-nowrap">{typed}</td>
+                <td className="py-1 text-muted-foreground">{does}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-xs text-muted-foreground">Every mark costs a byte or two, and a packet holds about 150.</p>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 function Tool({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (

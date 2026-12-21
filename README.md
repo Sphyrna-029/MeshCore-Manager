@@ -63,6 +63,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Room web pages**: a room running the web pages room server firmware answers `GET /path` with a short page, sent
   only to radios that hear it directly, in chunks of one LoRa packet each. The room's Page view shows it where the
   chat would be, as it arrives: gemtext (`#` headings, `*` bullets, `=>` links) or a small, sanitised subset of HTML.
+  Gemtext pages also take a little markdown: `**bold**`, `*italic*`, `` `code` ``, `~~struck~~`, `[label](/page)` links
+  inside a line, `- ` and `1.` lists, `####` headings, `---` rules and `| a | b |` tables. Text with no closed marks
+  reads as before.
   Links to other pages send a new request; web links open in your browser. Type a path in the address bar, like `/art`,
   to ask for that page. Back returns to the page before, from what already arrived; each room keeps its history while you
   switch to Chat or another conversation, and after a restart. Switch back to Chat from the room's header.

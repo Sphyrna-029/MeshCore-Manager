@@ -12,6 +12,7 @@ import {
   linkTarget,
   parseChunk,
   parseGemtext,
+  parseInline,
   parseHtml,
   pageTheme,
   parsePage,
@@ -159,6 +160,92 @@ describe('parseGemtext', () => {
 
   it('closes a preformatted block that was cut short', () => {
     expect(parseGemtext('```\nX')).toEqual([{ tag: 'pre', children: ['X'] }])
+  })
+
+  it('reads markdown lists, small headings and rules', () => {
+    expect(parseGemtext('- a\n* b\n1. one\n2) two\n#### Small\n---\n***\nafter')).toEqual([
+      { tag: 'ul', children: [{ tag: 'li', children: ['a'] }, { tag: 'li', children: ['b'] }] },
+      { tag: 'ol', children: [{ tag: 'li', children: ['one'] }, { tag: 'li', children: ['two'] }] },
+      { tag: 'h4', children: ['Small'] },
+      { tag: 'hr', children: [] },
+      { tag: 'hr', children: [] },
+      { tag: 'p', children: ['after'] },
+    ])
+  })
+
+  it('reads tables, with a header when the second row is dashes', () => {
+    const td = (t: string) => ({ tag: 'td', children: [t] })
+    expect(parseGemtext('| Freq | SF |\n|---|:-:|\n| 910.525 | 7 |\n| a \\| b |')).toEqual([
+      {
+        tag: 'table',
+        children: [
+          { tag: 'thead', children: [{ tag: 'tr', children: [{ tag: 'th', children: ['Freq'] }, { tag: 'th', children: ['SF'] }] }] },
+          { tag: 'tbody', children: [{ tag: 'tr', children: [td('910.525'), td('7')] }, { tag: 'tr', children: [td('a | b')] }] },
+        ],
+      },
+    ])
+    expect(parseGemtext('|a|b\ntext')).toEqual([
+      { tag: 'table', children: [{ tag: 'tbody', children: [{ tag: 'tr', children: [td('a'), td('b')] }] }] },
+      { tag: 'p', children: ['text'] },
+    ])
+  })
+
+  it('keeps lines that only look like markdown as they were', () => {
+    for (const line of ['*not a bullet*', '-5 dBm', '2024. A year', 'a | b', '-- two dashes', '1.5 km']) {
+      expect(parseGemtext(line)[0]).toMatchObject({ tag: 'p' })
+    }
+  })
+
+  it('reads inline marks in headings, items, quotes, cells and link labels', () => {
+    expect(parseGemtext('# **Big** news\n* `code`\n> *said*\n=> /x **Go**\n=> /y')).toEqual([
+      { tag: 'h1', children: [{ tag: 'b', children: ['Big'] }, ' news'] },
+      { tag: 'ul', children: [{ tag: 'li', children: [{ tag: 'code', children: ['code'] }] }] },
+      { tag: 'blockquote', children: [{ tag: 'i', children: ['said'] }] },
+      { tag: 'a', href: '/x', children: [{ tag: 'b', children: ['Go'] }] },
+      { tag: 'a', href: '/y', children: ['/y'] },
+    ])
+  })
+})
+
+describe('parseInline', () => {
+  it('reads bold, italic, code, strikethrough and links', () => {
+    expect(parseInline('**b** *i* _i_ `c` ~~s~~ [home](/) [web](meshcore.io)')).toEqual([
+      { tag: 'b', children: ['b'] },
+      ' ',
+      { tag: 'i', children: ['i'] },
+      ' ',
+      { tag: 'i', children: ['i'] },
+      ' ',
+      { tag: 'code', children: ['c'] },
+      ' ',
+      { tag: 's', children: ['s'] },
+      ' ',
+      { tag: 'a', href: '/', children: ['home'] },
+      ' ',
+      { tag: 'a', href: 'meshcore.io', children: ['web'] },
+    ])
+  })
+
+  it('nests marks, and reads ***both***', () => {
+    expect(parseInline('**bold *and italic***')).toEqual([{ tag: 'b', children: ['bold ', { tag: 'i', children: ['and italic'] }] }])
+    expect(parseInline('***x***')).toEqual([{ tag: 'b', children: [{ tag: 'i', children: ['x'] }] }])
+    expect(parseInline('[**go** now](/g)')).toEqual([{ tag: 'a', href: '/g', children: [{ tag: 'b', children: ['go'] }, ' now'] }])
+  })
+
+  it('leaves text without closed marks as it is', () => {
+    for (const t of ['5 * 3 * 2', 'snake_case_name', '*.txt and *.md', '** not bold**', 'a ~ b ~ c', '[Town]', '[Town] (north)', '`', 'x_y', 'see [a](has space)']) {
+      expect(parseInline(t)).toEqual([t])
+    }
+  })
+
+  it('shows escaped marks as typed, and keeps code as it is', () => {
+    expect(parseInline('\\*not italic\\* \\[x](y)')).toEqual(['*not italic* [x](y)'])
+    expect(parseInline('`**raw**`')).toEqual([{ tag: 'code', children: ['**raw**'] }])
+  })
+
+  it("doesn't follow a link it can't open, and puts no link inside a link", () => {
+    expect(parseInline('[x](javascript:alert(1))')).toEqual([{ tag: 'span', children: ['x'] }, ')'])
+    expect(parseInline('[a [b](/b)](/a)')).toEqual(['[a ', { tag: 'a', href: '/b', children: ['b'] }, '](/a)'])
   })
 })
 

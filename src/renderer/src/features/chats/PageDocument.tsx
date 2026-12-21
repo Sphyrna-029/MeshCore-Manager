@@ -10,7 +10,7 @@ const CLASSES: Partial<Record<PageTag, string>> = {
   h4: 'mt-4 mb-1 text-sm font-semibold',
   p: 'my-2 leading-relaxed',
   ul: 'my-2 list-disc space-y-0.5 pl-5',
-  ol: 'my-2 list-decimal space-y-0.5 pl-5',
+  ol: 'my-2 list-decimal space-y-0.5 pl-7',
   pre: 'my-3 overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-sm leading-snug whitespace-pre',
   code: 'rounded bg-muted px-1 font-mono text-[0.9em]',
   blockquote: 'my-3 border-l-2 pl-3 text-muted-foreground',

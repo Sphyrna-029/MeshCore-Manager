@@ -256,9 +256,15 @@ export function contrast(a: string, b: string): number {
 export function parseGemtext(source: string): PageNode[] {
   const out: PageNode[] = []
   let list: PageElement | null = null
+  let table: string[][] | null = null
   let pre: string[] | null = null
+  const endTable = () => {
+    if (table) out.push(tableNode(table))
+    table = null
+  }
   for (const line of source.split('\n')) {
     if (line.startsWith('```')) {
+      endTable()
       if (pre) {
         out.push({ tag: 'pre', children: [pre.join('\n')] })
         pre = null
@@ -272,26 +278,145 @@ export function parseGemtext(source: string): PageNode[] {
       pre.push(line)
       continue
     }
-    if (line.startsWith('* ')) {
-      if (!list) out.push((list = { tag: 'ul', children: [] }))
-      list.children.push({ tag: 'li', children: [line.slice(2)] })
+    if (line.startsWith('|')) {
+      list = null
+      ;(table ??= []).push(tableCells(line))
+      continue
+    }
+    endTable()
+    const item = LIST_ITEM.exec(line)
+    if (item) {
+      const tag = item[1] ? 'ul' : 'ol'
+      const open: PageElement = list && list.tag === tag ? list : { tag, children: [] }
+      if (open !== list) out.push(open)
+      open.children.push({ tag: 'li', children: parseInline(item[3]) })
+      list = open
       continue
     }
     list = null
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line)
-    if (heading) out.push({ tag: (['h1', 'h2', 'h3'] as const)[heading[1].length - 1], children: [heading[2]] })
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line)
+    if (heading) out.push({ tag: (['h1', 'h2', 'h3', 'h4'] as const)[heading[1].length - 1], children: parseInline(heading[2]) })
+    else if (RULE.test(line)) out.push({ tag: 'hr', children: [] })
     else if (line.startsWith('=>')) {
       const m = /^=>\s*(\S+)\s*(.*)$/.exec(line)
-      if (m) out.push(linkNode(m[1], m[2] || m[1]))
-    } else if (line.startsWith('>')) out.push({ tag: 'blockquote', children: [line.replace(/^>\s?/, '')] })
-    else if (line.trim()) out.push({ tag: 'p', children: [line] })
+      if (m) out.push(linkNode(m[1], m[2]))
+    } else if (line.startsWith('>')) out.push({ tag: 'blockquote', children: parseInline(line.replace(/^>\s?/, '')) })
+    else if (line.trim()) out.push({ tag: 'p', children: parseInline(line) })
   }
+  endTable()
   if (pre) out.push({ tag: 'pre', children: [pre.join('\n')] }) // a page cut short inside a block
   return out
 }
 
+/** `* item` or `- item`, or `1. item` (or `1)`) in a numbered list. */
+const LIST_ITEM = /^(?:([*-])|(\d{1,3})[.)])\s+(.*)$/
+/** `---`, `***` or `___` on a line of its own. */
+const RULE = /^(?:-{3,}|\*{3,}|_{3,})\s*$/
+
+/** The cells of a table row, `| a | b |`. The closing bar is optional, and `\|` is a bar inside a cell. */
+function tableCells(line: string): string[] {
+  let row = line.trim().slice(1)
+  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1)
+  return row.split(/(?<!\\)\|/).map((c) => c.trim())
+}
+
+/** Rows of cells as a table. A second row of dashes (`|---|---|`) makes the first row its header, as in markdown. */
+function tableNode(rows: string[][]): PageElement {
+  const head = rows.length > 1 && rows[1].every((c) => /^:?-+:?$/.test(c)) ? rows[0] : null
+  const row = (cells: string[], tag: 'th' | 'td'): PageElement => ({ tag: 'tr', children: cells.map((c) => ({ tag, children: parseInline(c) })) })
+  return {
+    tag: 'table',
+    children: [
+      ...(head ? [{ tag: 'thead' as const, children: [row(head, 'th')] }] : []),
+      { tag: 'tbody', children: (head ? rows.slice(2) : rows).map((r) => row(r, 'td')) },
+    ],
+  }
+}
+
+const WORD = /[\p{L}\p{N}]/u
+const SPACE = /\s/
+/** Marks a backslash shows as typed. */
+const ESCAPABLE = /[\\`*_~[\]()#>|=-]/
+
+/**
+ * Inline markdown in a line: **bold**, *italic* or _italic_, `code`, ~~struck~~ and [label](/page) links. A backslash
+ * shows the mark after it as typed, and a mark that isn't closed is just text, so pages without markdown read as before.
+ * An underscore inside a word (snake_case) is not a mark.
+ */
+export function parseInline(text: string, links = true, depth = 0): PageNode[] {
+  const out: PageNode[] = []
+  let plain = ''
+  const push = (node: PageElement) => {
+    if (plain) out.push(plain)
+    plain = ''
+    out.push(node)
+  }
+  let i = 0
+  while (i < text.length) {
+    const c = text[i]
+    const next = text[i + 1]
+    if (c === '\\' && next !== undefined && ESCAPABLE.test(next)) {
+      plain += next
+      i += 2
+      continue
+    }
+    if (c === '`') {
+      const end = text.indexOf('`', i + 1)
+      if (end > i + 1) {
+        push({ tag: 'code', children: [text.slice(i + 1, end)] })
+        i = end + 1
+        continue
+      }
+    }
+    if (depth < 4) {
+      const mark = (c === '*' || c === '~') && next === c ? c + c : c === '*' || (c === '_' && !WORD.test(text[i - 1] ?? '')) ? c : null
+      const first = mark ? text[i + mark.length] : undefined
+      if (mark && first !== undefined && !SPACE.test(first)) {
+        const end = closingMark(text, mark, i + mark.length + 1)
+        if (end > 0) {
+          const tag = mark === '**' ? 'b' : mark === '~~' ? 's' : 'i'
+          push({ tag, children: parseInline(text.slice(i + mark.length, end), links, depth + 1) })
+          i = end + mark.length
+          continue
+        }
+      }
+    }
+    if (c === '[' && links) {
+      const close = text.indexOf('](', i + 1)
+      const end = close > i ? text.indexOf(')', close + 2) : -1
+      const href = end > 0 ? text.slice(close + 2, end).trim() : ''
+      // The label has no brackets of its own: in [a [b](/b)](/a) the inner link is the link.
+      if (end > 0 && text.indexOf(']', i + 1) === close && !text.slice(i + 1, close).includes('[') && href && !SPACE.test(href)) {
+        const label = parseInline(text.slice(i + 1, close), false, depth + 1)
+        push(linkTarget(href) ? { tag: 'a', href, children: label } : { tag: 'span', children: label })
+        i = end + 1
+        continue
+      }
+    }
+    plain += c
+    i++
+  }
+  if (plain) out.push(plain)
+  return out
+}
+
+/** Where an inline mark opened before `from` closes, or -1. A closing mark follows text, not a space. */
+function closingMark(text: string, mark: string, from: number): number {
+  for (let j = text.indexOf(mark, from); j >= 0; j = text.indexOf(mark, j + 1)) {
+    if (SPACE.test(text[j - 1]) || text[j - 1] === '\\') continue
+    if (mark.length === 1) {
+      if (text[j - 1] === mark || text[j + 1] === mark) continue // part of ** or ~~
+      if (mark === '_' && WORD.test(text[j + 1] ?? '')) continue
+    } else while (text[j + mark.length] === mark[0]) j++ // ***both***: bold closes at the end of the run
+    return j
+  }
+  return -1
+}
+
+/** A `=> href label` line. Its label may have inline marks; with no label, the link shows its address as it is. */
 function linkNode(href: string, label: string): PageElement {
-  return linkTarget(href) ? { tag: 'a', href: href.trim(), children: [label] } : { tag: 'span', children: [label] }
+  const children = label ? parseInline(label, false) : [href]
+  return linkTarget(href) ? { tag: 'a', href: href.trim(), children } : { tag: 'span', children }
 }
 
 const ALLOWED = new Set<string>([
