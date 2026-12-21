@@ -1,13 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import { WIKI } from './siteTemplates'
-import { chunkBodyMax, PAGE_MAX_CHUNKS, splitPage, validPagePath } from './webpage'
+import { chunkBodyMax, PAGE_MAX_CHUNKS, parsePage, splitPage, validPagePath, type PageNode } from './webpage'
 
-const links = (source: string) => [...source.matchAll(/^=>\s*(\/\S*)/gm)].map((m) => m[1])
-/** A section's index: a list of links, where a page of text has one or two at its end. */
-const isIndex = (source: string) => links(source).length > 2
+/** The tags in a page, each once. */
+function tags(nodes: PageNode[], out = new Set<string>()): Set<string> {
+  for (const n of nodes) {
+    if (typeof n === 'string') continue
+    out.add(n.tag)
+    tags(n.children, out)
+  }
+  return out
+}
+/** The room pages a page links to, from link lines and links inside a line. */
+function links(source: string): string[] {
+  const out: string[] = []
+  const walk = (nodes: PageNode[]) => {
+    for (const n of nodes) {
+      if (typeof n === 'string') continue
+      if (n.tag === 'a' && n.href?.startsWith('/')) out.push(n.href)
+      walk(n.children)
+    }
+  }
+  walk(parsePage(source))
+  return out
+}
 
 describe('the wiki template', () => {
   const paths = WIKI.pages.map((p) => p.path)
+  const split = (p: (typeof WIKI.pages)[number]) => splitPage(p.source, chunkBodyMax(p.path))
 
   it('fills a T-Beam room: 128 pages, as many as its firmware keeps', () => {
     expect(WIKI.pages).toHaveLength(128)
@@ -16,12 +36,25 @@ describe('the wiki template', () => {
     for (const p of paths) expect(validPagePath(p), p).toBe(true)
   })
 
-  it('fits every page in a room page, and every page that is not an index in one packet', () => {
-    for (const { path, source } of WIKI.pages) {
-      const split = splitPage(source, chunkBodyMax(path))
-      expect(split.longLines, path).toEqual([])
-      expect(split.chunks.length, path).toBeLessThanOrEqual(isIndex(source) ? PAGE_MAX_CHUNKS : 1)
+  it('fits every page in a room page, with no line broken in two', () => {
+    for (const page of WIKI.pages) {
+      expect(split(page).longLines, page.path).toEqual([])
+      expect(split(page).chunks.length, page.path).toBeLessThanOrEqual(PAGE_MAX_CHUNKS)
     }
+  })
+
+  it('loads most pages in one packet, and fills some to show what a page holds', () => {
+    const sizes = WIKI.pages.map((p) => split(p).chunks.length)
+    expect(sizes.filter((n) => n === 1).length).toBeGreaterThanOrEqual(64)
+    expect(sizes.filter((n) => n === PAGE_MAX_CHUNKS).length).toBeGreaterThanOrEqual(10)
+  })
+
+  it('uses the markdown pages take', () => {
+    const used = new Set<string>()
+    for (const p of WIKI.pages) for (const t of tags(parsePage(p.source))) used.add(t)
+    for (const t of ['table', 'th', 'ol', 'ul', 'b', 'code', 'pre', 'a']) expect(used, t).toContain(t)
+    // Links inside a line, not only link lines.
+    expect(WIKI.pages.some((p) => /\[[^\]]+\]\(\//.test(p.source))).toBe(true)
   })
 
   it('has no dead links, and every page can be reached from the home page', () => {
