@@ -6,11 +6,13 @@
 //
 // Then connect from the app with Wi-Fi/TCP to 127.0.0.1 and that port.
 // Contacts, channels and traffic are made up. Password "admin" logs in as admin on repeaters and rooms, an empty password
-// as guest. As the Web Room's admin, the client's page editor can change the page the room serves.
+// as guest (read only on rooms), and "hello" as a member who can post. As the Web Room's admin, the client's page editor
+// can change the pages the room serves. The Web Room has a forum at /b, with a few topics in it to start with.
 
 import net from 'node:net'
 import crypto from 'node:crypto'
 import { createRegionNode } from './region-firmware.mjs'
+import { createForum } from './mock-forum.mjs'
 
 const PORT = Number(process.argv[2] ?? 5000)
 
@@ -136,7 +138,7 @@ const webPages = {
   '/': withSize([
     '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n# MeshCore Pages\nHello, world.',
     'This page is {bytes} bytes in 3 packets.',
-    '## Say hi\nLeave a note in Chat.\n=> meshcore.io MeshCore\n=> /html The HTML version\n=> / Load it again',
+    '## Say hi\nLeave a note in Chat, or post in the forum.\n=> /b Forum\n=> meshcore.io MeshCore\n=> /html The HTML version\n=> / Load it again',
   ]),
   '/html': [
     '<h1>Hut weather</h1><p>Temp <b>-3&deg;C</b>, wind NW 30 km/h, gusts 52.</p>',
@@ -160,6 +162,7 @@ channels[0] = { name: 'Public', secret: PUBLIC_SECRET }
 channels[1] = { name: '#test', secret: sha256(Buffer.from('#test')).subarray(0, 16) }
 
 const logins = new Map() // keyHex -> admin bool
+const roles = new Map() // keyHex -> 0 guest (read only), 2 member, 3 admin, as a room's login answer says
 
 // Each repeater's regions (flood scopes). Ridge has more than fit in one console reply; Summit runs firmware from before
 // regions; the rest start with none.
@@ -276,7 +279,7 @@ function telemetry(c) {
 
 // Pages the Web Room's admin added (web.put), in its 5 slots, and an upload in progress. As the room firmware: a page's
 // chunks go in order, and it changes when the last one arrives. An added page takes the place of a built-in one.
-const WEB_MAX_PAGES = 128 // as the T-Beam (ESP32) firmware
+const WEB_MAX_PAGES = 32 // as the T-Beam (ESP32) firmware
 const webSlots = Array(WEB_MAX_PAGES).fill(null) // { path, chunks }
 const webStage = { path: '', total: 0, count: 0, chunks: [] }
 const storedPage = (path) => webSlots.find((s) => s?.path === path)
@@ -297,6 +300,7 @@ function webCommand(cmd) {
     const m = /^(\d+)\/(\d+)([\n ])([\s\S]*)$/.exec(at.rest)
     if (!m) return 'Err - use web.put [/path] <i>/<n>, then the text on the next line'
     const { path } = at
+    if (forum.parsePath(path)) return 'Err - /b and the paths under it are the forum'
     const i = Number(m[1])
     const n = Number(m[2])
     const body = m[3] === ' ' ? m[4].replace(/\\(n|\\)/g, (_, c) => (c === 'n' ? '\n' : '\\')) : m[4]
@@ -353,9 +357,55 @@ function webCommand(cmd) {
   return 'Err - web commands: web.put, web.get, web.list, web.rm, web.reset'
 }
 
+// The Web Room's forum, as the firmware's: posts by people in the contacts (and one who isn't), from the last few days.
+const forum = createForum()
+{
+  const by = (name) => (contacts.find((c) => c.name === name)?.publicKey ?? Buffer.from('c0ffee11', 'hex')).subarray(0, 4).toString('hex')
+  const ago = (h) => Math.floor(Date.now() / 1000 - h * 3600)
+  const seed = [
+    [0, 'Bob', 70, 'Ridge repeater solar upgrade\nSwapped the 6 W panel for a 20 W one on Saturday. It held 4.1 V through two cloudy days.'],
+    [1, 'Alice', 69, 'Nice! I hear it from the harbour now, SNR about 5.'],
+    [1, 'Old Hiker', 66, 'Heard it from the summit track too, faint but clean.'],
+    [1, 'Bob', 50, 'Next up is a better antenna. Anyone have a spare 5 dBi collinear?'],
+    [0, 'Alice', 30, 'Range day, Sunday 10am?\nMeet at the library car park. Bring a charged radio, a pen and something to write on.'],
+    [2, 'Bob', 29, "I'll bring the car with the roof antenna."],
+    [2, 'Unknown', 26, 'Count me in. First time, so go easy on me :)'],
+    [2, 'Alice', 5, 'Map of the spots is on the **coverage** page. See you there!'],
+    [0, 'Unknown', 3, 'Lost: blue T-Deck near the pier\nSticker of a fern on the back. Message me here if you find it.'],
+  ]
+  for (const [topic, name, h, text] of seed) forum.post(topic, by(name), ago(h), text)
+}
+
+/** The Web Room's forum commands, for its admin. */
+function forumCommand(cmd) {
+  if (cmd === 'forum') {
+    const s = forum.stats()
+    return `${s.topics} topic${s.topics === 1 ? '' : 's'}, ${s.posts} post${s.posts === 1 ? '' : 's'}, ${s.used} of 16384 bytes`
+  }
+  const rm = /^forum\.rm (\d+)(?: ([0-9a-f]{1,8}))?$/i.exec(cmd)
+  if (rm) {
+    const id = Number(rm[1])
+    if (!forum.exists(id)) return `Err - no topic ${id}`
+    if (rm[2] === undefined) {
+      forum.removeTopic(id)
+      return `OK - removed topic ${id}`
+    }
+    if (!forum.removePost(id, parseInt(rm[2], 16))) return `Err - no post at ${rm[2].padStart(8, '0')} in topic ${id}`
+    return forum.exists(id) ? 'OK - removed the post' : `OK - removed topic ${id}`
+  }
+  if (cmd === 'forum.clear') {
+    forum.clear()
+    return 'OK - the forum is empty'
+  }
+  return cmd.startsWith('forum.rm') ? 'Err - use forum.rm <topic> [<post time in hex>]' : 'Err - forum commands: forum, forum.rm, forum.clear'
+}
+
 function cliReply(cmd, node) {
   // Only the room's admin may run commands; others get no reply, as from the firmware.
-  if (node?.name === 'Web Room') return logins.get(node.publicKey.toString('hex')) ? (cmd.startsWith('web.') ? webCommand(cmd) : cliReply(cmd)) : ''
+  if (node?.name === 'Web Room') {
+    if (!logins.get(node.publicKey.toString('hex'))) return ''
+    return cmd.startsWith('web.') ? webCommand(cmd) : /^forum(\.|$)/.test(cmd) ? forumCommand(cmd) : cliReply(cmd)
+  }
   const c = cmd.trim()
   if (node && /^region\b/.test(c) && node.name !== 'Summit Repeater') return regionsOf(node).command(c)
   if (c === 'ver') return 'v1.11.0-mock (Build: 13-Dec-2026)'
@@ -414,13 +464,32 @@ const server = net.createServer((sock) => {
     const m = /^GET (\/\S{0,24})(?: ([0-9a-f]{8}))?$/.exec(text)
     if (!m) return
     const path = m[1]
-    const chunks = servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
+    const chunks = forum.parsePath(path) ? forum.page(path) : servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
     const base = now()
     if (m[2] && m[2] === crypto.createHash('sha256').update(chunks.join('\n')).digest('hex').slice(0, 8)) {
       later(1500, () => queueDm(room, `~= ${path} ${m[2]}`, 0, [[]], 0, base))
       return
     }
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
+  }
+  // "POST /b <title>\n<text>" or "POST /b/<id> <text>": a forum post, answered "~+ <path>" (the page it is on) or
+  // "~! <path> <why>", as the firmware. The room ACKs it first, as any message.
+  const postToForum = (room, text) => {
+    const m = /^POST (\/\S{0,24}) ?([\s\S]*)$/.exec(text)
+    if (!m) return false
+    const key = room.publicKey.toString('hex')
+    if (!logins.has(key)) return true // not logged in: the firmware doesn't know us
+    const [, path, body] = m
+    const at = forum.parsePath(path)
+    let reply
+    if (!at || at.topic < 0) reply = `~! ${path} post to /b for a new topic, or to /b/<id> to reply`
+    else if (!roles.get(key)) reply = `~! ${path} this login is read only: log in with the password to post`
+    else {
+      const r = forum.post(at.topic, self.publicKey.subarray(0, 4).toString('hex'), now(), body)
+      reply = r.id ? `~+ ${forum.lastPagePath(r.id)}` : `~! ${path} ${r.why}`
+    }
+    later(1200, () => queueDm(room, reply, 0, [[]]))
+    return true
   }
   const queueChannel = (idx, sender, text, copies = [[0x3a]], heardAgo = 0) => {
     const ts = now() - heardAgo
@@ -651,7 +720,7 @@ const server = net.createServer((sock) => {
           const reply = fresh ? cliReply(text, c) : ''
           if (reply) later(1500, () => queueDm(c, reply, 1))
         } else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
-        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0) servePage(c, text)
+        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0 && !postToForum(c, text)) servePage(c, text)
         return
       }
       case Cmd.SendChannelTxtMsg: {
@@ -676,6 +745,7 @@ const server = net.createServer((sock) => {
         const admin = pw === 'admin'
         const okLogin = admin || pw === '' || (c.type === 3 && pw === 'hello')
         if (okLogin) logins.set(c.publicKey.toString('hex'), admin)
+        if (okLogin) roles.set(c.publicKey.toString('hex'), admin ? 3 : c.type === 3 && pw === 'hello' ? 2 : 0)
         return remote(w().u8(okLogin ? Push.LoginSuccess : Push.LoginFail).u8(admin ? 1 : 0).bytes(c.publicKey.subarray(0, 6))
           .u32(now()).u8(admin ? 3 : c.type === 3 && pw === 'hello' ? 2 : 0).u8(1).get())
       }

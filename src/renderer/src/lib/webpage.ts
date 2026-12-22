@@ -11,6 +11,9 @@
  * A client that has a page can send its tag, `GET /path <tag>` (see pageTag). If the room's page is still the same, it
  * answers with one message, `~= <path> <tag>`, instead of the page. Rooms that predate this send the page anyway.
  *
+ * Under `/b` is the room's forum, pages it makes when asked (see the Forum section below). Clients post to it with
+ * `POST /b <title>\n<text>` and `POST /b/<id> <text>`, and the room answers `~+ <path>` or `~! <path> <why>`.
+ *
  * Nothing here produces markup: pages become a tree of allowed tags and text, which the view renders as elements.
  */
 
@@ -56,10 +59,78 @@ export function parseChunk(text: string): PageChunk | null {
   return { index, total, path: m[3], body: text.slice(m[0].length) }
 }
 
-/** A room message that belongs to the page view rather than the chat: a page chunk in, or a page request out. */
+/** A room message that belongs to the page view rather than the chat: a page chunk or forum answer in, or a page
+ * request or forum post out. */
 export function isPageTraffic(m: { direction: 'in' | 'out'; text: string }): boolean {
-  return m.direction === 'in' ? parseChunk(m.text) !== null || parseUnchanged(m.text) !== null : requestedPath(m.text) !== null
+  return m.direction === 'in'
+    ? parseChunk(m.text) !== null || parseUnchanged(m.text) !== null || parsePostReply(m.text) !== null
+    : requestedPath(m.text) !== null || postedPath(m.text) !== null
 }
+
+// ---------------------------------------------------------------------------
+// Forum
+// ---------------------------------------------------------------------------
+
+/** Where a room's forum is: its topics. */
+export const FORUM_PATH = '/b'
+/** The longest topic title and post, in bytes, as the room keeps them. */
+export const FORUM_TITLE_MAX = 40
+export const FORUM_TEXT_MAX = 120
+
+export type ForumPlace = { kind: 'topics'; page: number } | { kind: 'topic'; id: number; page: number }
+
+/** What a path of a room's forum shows: a page of its topics, or a page of one topic. Null outside the forum. */
+export function forumPlace(path: string): ForumPlace | null {
+  const m = /^\/b(?:\/p(\d{1,2})|\/(\d{1,4})(?:\/(\d{1,2}))?)?$/.exec(path)
+  if (!m) return null
+  if (m[2]) return { kind: 'topic', id: Number(m[2]), page: Number(m[3] ?? 1) }
+  return { kind: 'topics', page: Number(m[1] ?? 1) }
+}
+
+/**
+ * The page before this one in the forum: earlier posts of a topic, or newer topics. The room links only forward, to
+ * save bytes, so the app links back itself. Null on a first page.
+ */
+export function forumPrevious(place: ForumPlace): { path: string; label: string } | null {
+  if (place.page < 2) return null
+  if (place.kind === 'topic') {
+    return { path: `${FORUM_PATH}/${place.id}${place.page > 2 ? `/${place.page - 1}` : ''}`, label: 'Earlier posts' }
+  }
+  return { path: place.page > 2 ? `${FORUM_PATH}/p${place.page - 1}` : FORUM_PATH, label: 'Newer topics' }
+}
+
+/** A path of a room's forum, or under it (where the room answers that the page is gone). */
+export const isForumPath = (path: string) => path === FORUM_PATH || path.startsWith(`${FORUM_PATH}/`)
+
+/** A reply to a topic, on one line. */
+export const replyRequest = (topic: number, text: string) => `POST ${FORUM_PATH}/${topic} ${oneLine(text)}`
+/** A new topic. Its text may be empty. */
+export const topicRequest = (title: string, text: string) => `POST ${FORUM_PATH} ${oneLine(title)}\n${oneLine(text)}`
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/** The longest text a new topic with this title can have: its request has to fit in one message (160 bytes). */
+export const topicTextMax = (title: string) => Math.max(0, Math.min(FORUM_TEXT_MAX, 160 - textBytes(`POST ${FORUM_PATH} ${oneLine(title)}\n`)))
+
+const POST_RE = /^POST (\/\S{0,63}) /
+/** The path a forum post was sent to, or null for any other text. */
+export function postedPath(text: string): string | null {
+  return POST_RE.exec(text)?.[1] ?? null
+}
+
+/** The room's answer to a forum post: the page it is on, or why the room didn't take it. */
+export type PostReply = { ok: true; path: string } | { ok: false; path: string; why: string }
+
+export function parsePostReply(text: string): PostReply | null {
+  const ok = /^~\+ (\/\S{0,63})$/.exec(text)
+  if (ok) return { ok: true, path: ok[1] }
+  const no = /^~! (\/\S{0,63}) (.+)$/s.exec(text)
+  return no ? { ok: false, path: no[1], why: no[2] } : null
+}
+
+/** A forum page's `#<id> <posts> <time> <title>` line: a topic in the list. */
+const TOPIC_LINE = /^#(\d{1,4}) (\d{1,5}) ([0-9a-f]{8}) (.+)$/
+/** A forum page's `@<key> <time> <text>` line: a post, by the author whose public key starts with key. */
+const POST_LINE = /^@([0-9a-f]{8}) ([0-9a-f]{8})(?: (.*))?$/
 
 export interface MessageLike {
   direction: 'in' | 'out'
@@ -172,11 +243,17 @@ export type PageTag =
   | 'h1' | 'h2' | 'h3' | 'h4' | 'p' | 'br' | 'hr' | 'ul' | 'ol' | 'li' | 'pre' | 'code' | 'blockquote'
   | 'b' | 'strong' | 'i' | 'em' | 'u' | 's' | 'small' | 'sub' | 'sup' | 'span' | 'div' | 'a'
   | 'table' | 'thead' | 'tbody' | 'tr' | 'th' | 'td'
+  /** Forum lines, from gemtext only. */
+  | 'post' | 'topic'
 
 export interface PageElement {
   tag: PageTag
   /** Links only, and only when linkTarget accepts it. */
   href?: string
+  /** A forum post: the first 4 bytes of its author's key, in hex, and when it was posted (room clock, seconds). */
+  post?: { key: string; time: number }
+  /** A topic in a forum's list: its id, posts, and when its latest post was made (room clock, seconds). */
+  topic?: { id: number; posts: number; time: number }
   children: PageNode[]
 }
 export type PageNode = string | PageElement
@@ -294,6 +371,16 @@ export function parseGemtext(source: string): PageNode[] {
       continue
     }
     list = null
+    const topic = TOPIC_LINE.exec(line)
+    if (topic) {
+      out.push({ tag: 'topic', topic: { id: Number(topic[1]), posts: Number(topic[2]), time: parseInt(topic[3], 16) }, children: parseInline(topic[4], false) })
+      continue
+    }
+    const post = POST_LINE.exec(line)
+    if (post) {
+      out.push({ tag: 'post', post: { key: post[1], time: parseInt(post[2], 16) }, children: parseInline(post[3] ?? '') })
+      continue
+    }
     const heading = /^(#{1,4})\s+(.*)$/.exec(line)
     if (heading) out.push({ tag: (['h1', 'h2', 'h3', 'h4'] as const)[heading[1].length - 1], children: parseInline(heading[2]) })
     else if (RULE.test(line)) out.push({ tag: 'hr', children: [] })

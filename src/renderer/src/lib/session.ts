@@ -22,7 +22,7 @@ import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 import { notePathHash } from '@/store/pathHash'
 import { useAutoReplies } from '@/store/autoReplies'
 import { pickRule, renderReply, ReplyLimiter, type Incoming } from './autoReply'
-import { parseChunk, parseUnchanged, requestedPath } from './webpage'
+import { parseChunk, parsePostReply, parseUnchanged, postedPath, requestedPath } from './webpage'
 
 // ---------------------------------------------------------------------------
 // Conversation keys
@@ -489,6 +489,12 @@ async function onContactMessage(msg: ContactMessage) {
     await bumpConversation(convKey, contact!.name, `Page ${same.path} · unchanged`, false, false)
     return
   }
+  // The room's answer to a forum post: shown in the forum, with no alert.
+  const posted = isRoom && direction === 'in' ? parsePostReply(msg.text) : null
+  if (posted) {
+    await bumpConversation(convKey, contact!.name, posted.ok ? `Forum · posted on ${posted.path}` : `Forum · not posted: ${posted.why}`, false, false)
+    return
+  }
   await bumpConversation(convKey, contact?.name ?? senderName, isRoom ? `${senderName}: ${msg.text}` : msg.text, direction === 'in', false)
   if (direction === 'in') {
     notify(
@@ -731,9 +737,10 @@ async function sendDirect(keyHex: string, text: string, replyTo?: ReplyRef) {
     replyTo,
     dedupe: `${deviceKey}|${convKey}|${ts}|me|${fnv1a(text)}|${Math.random()}`,
   })
-  // A page request shows as the page asked for, without the tag of the copy we have.
+  // A page request shows as the page asked for, without the tag of the copy we have, and a forum post as where it went.
   const asked = contact.type === AdvType.Room ? requestedPath(text) : null
-  await bumpConversation(convKey, contact.name, asked ? `You: GET ${asked}` : `You: ${text}`, false, false)
+  const posting = contact.type === AdvType.Room && !asked ? postedPath(text) : null
+  await bumpConversation(convKey, contact.name, asked ? `You: GET ${asked}` : posting ? `You: posted on ${posting}` : `You: ${text}`, false, false)
   if (id !== null) void deliverDirect(id, contact, text, ts)
 }
 

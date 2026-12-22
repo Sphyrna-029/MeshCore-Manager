@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WIKI } from './siteTemplates'
-import { chunkBodyMax, PAGE_MAX_CHUNKS, parsePage, splitPage, textBytes, validPagePath, type PageNode } from './webpage'
+import { chunkBodyMax, FORUM_PATH, isForumPath, PAGE_MAX_CHUNKS, parsePage, splitPage, textBytes, validPagePath, type PageNode } from './webpage'
 
 /** The tags in a page, each once. */
 function tags(nodes: PageNode[], out = new Set<string>()): Set<string> {
@@ -29,11 +29,12 @@ describe('the wiki template', () => {
   const paths = WIKI.pages.map((p) => p.path)
   const split = (p: (typeof WIKI.pages)[number]) => splitPage(p.source, chunkBodyMax(p.path))
 
-  it('fills a T-Beam room: 128 pages, as many as its firmware keeps', () => {
-    expect(WIKI.pages).toHaveLength(128)
-    expect(new Set(paths).size).toBe(128)
+  it('fills a room: 32 pages, as many as its firmware keeps, none of them in the forum', () => {
+    expect(WIKI.pages).toHaveLength(32)
+    expect(new Set(paths).size).toBe(32)
     expect(paths[0]).toBe('/')
     for (const p of paths) expect(validPagePath(p), p).toBe(true)
+    for (const p of paths) expect(isForumPath(p), p).toBe(false)
   })
 
   it('fits every page in a room page, with no line broken in two', () => {
@@ -61,15 +62,17 @@ describe('the wiki template', () => {
 
   it('has no dead links, and every page can be reached from the home page', () => {
     for (const { path, source } of WIKI.pages) {
-      for (const to of links(source)) expect(paths, `${path} links to ${to}`).toContain(to)
+      // The forum's pages come from the room, not the wiki.
+      for (const to of links(source)) if (!isForumPath(to)) expect(paths, `${path} links to ${to}`).toContain(to)
     }
+    expect(links(WIKI.pages[0].source)).toContain(FORUM_PATH)
     const seen = new Set(['/'])
     const queue = ['/']
     while (queue.length) {
       const at = queue.shift()
       const page = WIKI.pages.find((p) => p.path === at)!
       for (const to of links(page.source)) {
-        if (seen.has(to)) continue
+        if (seen.has(to) || isForumPath(to)) continue
         seen.add(to)
         queue.push(to)
       }

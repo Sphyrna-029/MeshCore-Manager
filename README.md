@@ -79,15 +79,22 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   Logged in as the room's admin, **Edit** opens a page editor: theme colours, presets and font, buttons for headings,
   bullets, quotes, preformatted text and links, templates to start from (a channel index), a live preview, and a meter
   of the page's bytes and packets as you type. Its page picker lists and searches the room's pages, adds new ones at a
-  path like `/news` (128 on a T-Beam room) and deletes them: **Delete pages…** ticks any number at once, or a whole
+  path like `/news` (32 on a T-Beam room) and deletes them: **Delete pages…** ticks any number at once, or a whole
   section by filtering on `/t`, and deletes them with progress, stop and carry on. The Templates menu can also put a whole wiki on the room:
-  128 short pages (start here, rules, channels, network, guides, hardware, troubleshooting, FAQ, glossary, emergency,
+  32 short pages (start here, rules, channels, network, guides, hardware, troubleshooting, FAQ, glossary, emergency,
   events), using tables, numbered steps and `code`. Every page fills its three packets, to show how much a page
-  holds: 384 packets, about 54 kB. `[Brackets]` mark what to fill in. It uploads page by page with progress, and can
+  holds: 96 packets, about 13 kB. `[Brackets]` mark what to fill in. It uploads page by page with progress, and can
   stop and carry on.
   Publishing uploads the page with console commands, so it works from anywhere on the mesh; the room only switches to
   it once every packet has arrived. The mock radio's Web Room can be edited too (log in with `admin`).
   The mock radio's Web Room serves two sample pages.
+- **Forum**: a room's `/b` page lists its topics, latest first; open one to read its posts and reply, or start a new
+  topic from the list. The room builds these pages itself, so they cost nothing until someone opens them, and a post
+  is one packet to the room: a title up to 40 bytes and text up to 120. Posts carry the poster's key, so names can't
+  be faked. Read-only guests can read but not post, and anyone but an admin can post 5 times an hour. When the room
+  runs out of space, the topic that has been quiet longest goes, whole. Admins can delete a post, or a whole topic by
+  deleting its first post. Like pages, the forum only loads in direct range of the room. The mock radio's Web Room has
+  a forum: log in with `hello` to post, or `admin` to delete.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.
   Messages received while the app is connected keep every copy heard, so you can compare the routes a flood took,

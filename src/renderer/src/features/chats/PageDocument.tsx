@@ -1,7 +1,11 @@
 import { createElement, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { ChevronRight, ExternalLink } from 'lucide-react'
+import { ChevronRight, ExternalLink, MessagesSquare, Trash2 } from 'lucide-react'
+import { relativeTime } from '@/lib/format'
+import { toHex } from '@/lib/meshcore/bytes'
 import { cn } from '@/lib/utils'
-import { linkTarget, pageTheme, parsePage, type PageNode, type PageTag, type PageTheme } from '@/lib/webpage'
+import { FORUM_PATH, linkTarget, pageTheme, parsePage, type PageElement, type PageNode, type PageTag, type PageTheme } from '@/lib/webpage'
+import { useMesh } from '@/store/mesh'
+import { displayName } from '@/store/notes'
 
 const CLASSES: Partial<Record<PageTag, string>> = {
   h1: 'mt-1 mb-3 text-2xl font-semibold tracking-tight',
@@ -34,6 +38,8 @@ export function PageDocument({
   canSend,
   saved,
   faded,
+  onDeletePost,
+  before,
   children,
 }: {
   source: string
@@ -42,6 +48,10 @@ export function PageDocument({
   /** Offline: only links to pages saved here can be followed. */
   saved?: (path: string) => boolean
   faded?: boolean
+  /** A forum topic shown to the room's admin: each post can be deleted, by its time. */
+  onDeletePost?: (time: number) => void
+  /** Shown above the page. */
+  before?: ReactNode
   children?: ReactNode
 }) {
   const tree = useMemo(() => parsePage(source), [source])
@@ -49,7 +59,8 @@ export function PageDocument({
   return (
     <div className={cn('min-h-0 flex-1 overflow-y-auto', theme?.colors && 'bg-background text-foreground')} style={themeVars(theme)}>
       <article className={cn('mx-auto max-w-2xl px-5 py-5 text-[15px] break-words transition-opacity', theme?.font && FONT[theme.font], theme?.colors && ACCENTED, faded && 'opacity-50')}>
-        {render(tree, { follow, canSend, saved, top: true })}
+        {before}
+        {render(tree, { follow, canSend, saved, onDeletePost, top: true })}
         {children}
       </article>
     </div>
@@ -86,6 +97,7 @@ interface Ctx {
   follow: (href: string) => void
   canSend: boolean
   saved?: (path: string) => boolean
+  onDeletePost?: (time: number) => void
   /** Children of the page itself: links there are shown as rows, like gemtext link lines. */
   top: boolean
 }
@@ -94,6 +106,8 @@ function render(nodes: PageNode[], ctx: Ctx): ReactNode[] {
   return nodes.map((n, i) => {
     if (typeof n === 'string') return n
     if (n.tag === 'a' && n.href) return <PageLink key={i} href={n.href} label={n.children} ctx={ctx} />
+    if (n.tag === 'post' && n.post) return <ForumPost key={i} post={n.post} ctx={ctx}>{render(n.children, { ...ctx, top: false })}</ForumPost>
+    if (n.tag === 'topic' && n.topic) return <ForumTopic key={i} node={n} ctx={ctx} />
     const children = n.tag === 'br' || n.tag === 'hr' ? undefined : render(n.children, { ...ctx, top: ctx.top && n.tag === 'div' })
     const el = createElement(n.tag, { key: i, className: CLASSES[n.tag] }, children)
     return n.tag === 'table' ? (
@@ -135,6 +149,72 @@ function PageLink({ href, label, ctx }: { href: string; label: PageNode[]; ctx: 
         <span className="block truncate text-xs text-muted-foreground">{where}</span>
       </span>
       {isPage ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : <ExternalLink className="size-4 shrink-0 text-muted-foreground" />}
+    </button>
+  )
+}
+
+/** A forum post: who wrote it (from the contacts here, by the start of their key), when, and what. */
+function ForumPost({ post, ctx, children }: { post: NonNullable<PageElement['post']>; ctx: Ctx; children: ReactNode }) {
+  const author = useAuthor(post.key)
+  const ms = post.time * 1000
+  return (
+    <div className="group my-2 rounded-lg border px-3 py-2">
+      <div className="flex items-baseline gap-2 text-sm">
+        <span className={cn('min-w-0 truncate font-semibold', !author.known && 'font-mono font-normal text-muted-foreground')} title={author.known ? undefined : 'Not in your contacts: the start of their key'}>
+          {author.name}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground" title={new Date(ms).toLocaleString()}>
+          {relativeTime(ms)}
+        </span>
+        {ctx.onDeletePost && (
+          <button
+            type="button"
+            className="ml-auto self-center rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"
+            aria-label="Delete this post"
+            title="Delete this post"
+            onClick={() => ctx.onDeletePost?.(post.time)}
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        )}
+      </div>
+      {Array.isArray(children) && children.length > 0 && <div className="mt-0.5 leading-relaxed">{children}</div>}
+    </div>
+  )
+}
+
+/** A post's author: a contact's name, ours, or the start of their key. */
+function useAuthor(prefix: string): { name: string; known: boolean } {
+  const self = useMesh((s) => s.selfInfo)
+  const contacts = useMesh((s) => s.contacts)
+  return useMemo(() => {
+    if (self && toHex(self.publicKey).startsWith(prefix)) return { name: self.name ? `${self.name} (you)` : 'You', known: true }
+    const key = Object.keys(contacts).find((k) => k.startsWith(prefix))
+    return key ? { name: displayName(key, contacts[key].name), known: true } : { name: prefix, known: false }
+  }, [self, contacts, prefix])
+}
+
+/** A topic in a forum's list: its title, how many posts it has, and when the latest came. */
+function ForumTopic({ node, ctx }: { node: PageElement; ctx: Ctx }) {
+  const { id, posts, time } = node.topic!
+  const path = `${FORUM_PATH}/${id}`
+  const disabled = !(ctx.saved ? ctx.saved(path) : ctx.canSend)
+  return (
+    <button
+      type="button"
+      onClick={() => ctx.follow(path)}
+      disabled={disabled}
+      title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : path}
+      className="my-1.5 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent disabled:opacity-60"
+    >
+      <MessagesSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{render(node.children, { ...ctx, top: false })}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {posts} {posts === 1 ? 'post' : 'posts'} · {relativeTime(time * 1000)}
+        </span>
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </button>
   )
 }

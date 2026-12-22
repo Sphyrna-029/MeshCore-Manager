@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, Globe, Pencil, RotateCw } from 'lucide-react'
+import { ChevronLeft, ChevronUp, Globe, Pencil, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import type { StoredMessage } from '@/lib/db'
 import { relativeTime } from '@/lib/format'
@@ -8,9 +18,10 @@ import { toHex } from '@/lib/meshcore/bytes'
 import { OUT_PATH_UNKNOWN } from '@/lib/meshcore/constants'
 import { hopLabel } from '@/lib/meshcore/path'
 import type { Contact } from '@/lib/meshcore/types'
-import { errorText, sendMessage } from '@/lib/session'
+import { errorText, runCli, sendMessage } from '@/lib/session'
 import { cn } from '@/lib/utils'
-import { collectPages, collectRequests, linkTarget, pageRequest } from '@/lib/webpage'
+import { collectPages, collectRequests, FORUM_PATH, forumPlace, forumPrevious, linkTarget, pageRequest } from '@/lib/webpage'
+import { ForumComposer } from './ForumComposer'
 import { PageDocument } from './PageDocument'
 import { PageEditor } from './PageEditor'
 import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
@@ -39,6 +50,8 @@ interface Props {
  */
 export function PageView({ convKey, contact, messages, canSend, isAdmin, offline = false }: Props) {
   const [editing, setEditing] = useState(false)
+  /** The time of the forum post the admin asked to delete. */
+  const [deleting, setDeleting] = useState<number | null>(null)
   const pages = useMemo(() => collectPages(messages), [messages])
   const requests = useMemo(() => collectRequests(messages), [messages])
   // Where this room's page view has been. Kept outside the view, so switching to the chat or another conversation keeps
@@ -79,6 +92,28 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
   function go(p: string) {
     keepTrail(convKey, visit(trail, p, Date.now()))
     void ask(p)
+  }
+  /** In the room's forum: a page of its topics, or of a topic. */
+  const place = forumPlace(path)
+  const previous = place && forumPrevious(place)
+  async function deletePost(time: number) {
+    if (place?.kind !== 'topic') return
+    try {
+      const reply = (await runCli(toHex(contact.publicKey), `forum.rm ${place.id} ${time.toString(16).padStart(8, '0')}`)).trim()
+      if (!/^OK\b/.test(reply)) throw new Error(reply.replace(/^Err\s*-\s*/, 'The room said: '))
+      if (/removed topic/.test(reply)) {
+        toast.success('Topic deleted')
+        go(FORUM_PATH)
+      } else {
+        toast.success('Post deleted')
+        // The last post on a later page: that page is gone now, so show the one before.
+        const postsHere = page?.source.split('\n').filter((l) => l.startsWith('@')).length ?? 0
+        if (postsHere <= 1 && previous) go(previous.path)
+        else void ask(path)
+      }
+    } catch (e) {
+      toast.error('Could not delete the post', { description: errorText(e) })
+    }
   }
   function back() {
     keepTrail(convKey, goBack(trail, Date.now())) // shown from what arrived before; reload asks again
@@ -164,7 +199,25 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       </p>
 
       {page ? (
-        <PageDocument source={page.source} follow={follow} canSend={canSend} saved={offline ? (p) => saved.has(p) : undefined} faded={waiting && !checking}>
+        <PageDocument
+          source={page.source}
+          follow={follow}
+          canSend={canSend}
+          saved={offline ? (p) => saved.has(p) : undefined}
+          faded={waiting && !checking}
+          onDeletePost={isAdmin && canSend && !offline && place?.kind === 'topic' ? setDeleting : undefined}
+          before={previous && (
+            <button
+              type="button"
+              onClick={() => go(previous.path)}
+              disabled={offline ? !saved.has(previous.path) : !canSend}
+              className="mb-2 flex items-center gap-1 text-sm text-primary hover:underline disabled:pointer-events-none disabled:opacity-60"
+            >
+              <ChevronUp className="size-4" aria-hidden />
+              {previous.label}
+            </button>
+          )}
+        >
           {!page.complete &&
             page.bodies.map((b, i) =>
               b === undefined ? (
@@ -218,6 +271,23 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
           </div>
         </div>
       )}
+      {place && !offline && <ForumComposer convKey={convKey} place={place} canSend={canSend} messages={messages} onPosted={go} />}
+      <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this post?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The room removes it from the forum for everyone. Deleting a topic's first post deletes the whole topic.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => deleting !== null && void deletePost(deleting)}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
