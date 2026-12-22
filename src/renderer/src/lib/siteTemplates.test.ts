@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WIKI } from './siteTemplates'
-import { chunkBodyMax, PAGE_MAX_CHUNKS, parsePage, splitPage, validPagePath, type PageNode } from './webpage'
+import { chunkBodyMax, PAGE_MAX_CHUNKS, parsePage, splitPage, textBytes, validPagePath, type PageNode } from './webpage'
 
 /** The tags in a page, each once. */
 function tags(nodes: PageNode[], out = new Set<string>()): Set<string> {
@@ -43,10 +43,12 @@ describe('the wiki template', () => {
     }
   })
 
-  it('loads most pages in one packet, and fills some to show what a page holds', () => {
-    const sizes = WIKI.pages.map((p) => split(p).chunks.length)
-    expect(sizes.filter((n) => n === 1).length).toBeGreaterThanOrEqual(64)
-    expect(sizes.filter((n) => n === PAGE_MAX_CHUNKS).length).toBeGreaterThanOrEqual(10)
+  it('fills every page, to show how much a page holds: three packets, each close to full', () => {
+    for (const page of WIKI.pages) {
+      const max = chunkBodyMax(page.path)
+      expect(split(page).chunks.length, page.path).toBe(PAGE_MAX_CHUNKS)
+      expect(PAGE_MAX_CHUNKS * max - textBytes(page.source), page.path).toBeLessThanOrEqual(16)
+    }
   })
 
   it('uses the markdown pages take', () => {
