@@ -7,12 +7,14 @@
 // Then connect from the app with Wi-Fi/TCP to 127.0.0.1 and that port.
 // Contacts, channels and traffic are made up. Password "admin" logs in as admin on repeaters and rooms, an empty password
 // as guest (read only on rooms), and "hello" as a member who can post. As the Web Room's admin, the client's page editor
-// can change the pages the room serves. The Web Room has a forum at /b, with a few topics in it to start with.
+// can change the pages the room serves, and its settings change who may read them and who is on its list of users.
+// The Web Room has a forum at /b, with a few topics in it to start with.
 
 import net from 'node:net'
 import crypto from 'node:crypto'
 import { createRegionNode } from './region-firmware.mjs'
 import { createForum } from './mock-forum.mjs'
+import { createRoomAdmin, MEMBERS_ONLY_PAGE } from './mock-room-admin.mjs'
 
 const PORT = Number(process.argv[2] ?? 5000)
 
@@ -286,6 +288,22 @@ const storedPage = (path) => webSlots.find((s) => s?.path === path)
 const servedPage = (path) => storedPage(path)?.chunks ?? webPages[path]
 const pageBytes = (chunks) => chunks.reduce((sum, c) => sum + Buffer.byteLength(c), 0)
 
+// The Web Room's settings and users. On its list to start with: Alice (a member) and Bob (read only), someone blocked,
+// and two people logged in now who aren't on it: one with the room password, one as a guest.
+const roomAdmin = createRoomAdmin({ storedCount: () => webSlots.filter(Boolean).length, maxPages: WEB_MAX_PAGES })
+{
+  const keyOf = (name) => contacts.find((c) => c.name === name).publicKey
+  const made = (hex, seed) => Buffer.concat([Buffer.from(hex, 'hex'), keyFor(seed, 0).subarray(hex.length / 2)])
+  const ago = (min) => Math.floor(Date.now() / 1000) - min * 60
+  roomAdmin.users.push(
+    { key: keyOf('Alice'), role: 2, blocked: false, listed: true, seen: ago(12) },
+    { key: keyOf('Bob'), role: 1, blocked: false, listed: true, seen: 0 },
+    { key: made('bad0beef', 'spam'), role: 0, blocked: true, listed: true, seen: 0 },
+    { key: made('c0ffee11', 'unknown'), role: 2, blocked: false, listed: false, seen: ago(26) },
+    { key: made('d00d5eed', 'guest'), role: 0, blocked: false, listed: false, seen: ago(3) },
+  )
+}
+
 /** An optional page path at the start of `args`: "/" when there is none. */
 function webPath(args) {
   if (!args.startsWith('/')) return { path: '/', rest: args }
@@ -305,12 +323,10 @@ function webCommand(cmd) {
     const n = Number(m[2])
     const body = m[3] === ' ' ? m[4].replace(/\\(n|\\)/g, (_, c) => (c === 'n' ? '\n' : '\\')) : m[4]
     const len = Buffer.byteLength(body)
-    const max = 149 - path.length
     const slot = webSlots.findIndex((s) => s?.path === path)
     const free = webSlots.findIndex((s) => s === null)
-    if (n < 1 || n > 3) return 'Err - a page is 1 to 3 chunks'
-    if (i < 1 || i > n) return `Err - no chunk ${i} in a page of ${n}`
-    if (len > max) return `Err - chunk ${i} is ${len} bytes, max ${max} for ${path}`
+    const refused = roomAdmin.uploadError(path, i, n, len)
+    if (refused) return refused
     if (slot < 0 && free < 0) return `Err - the room has ${WEB_MAX_PAGES} pages already: web.rm one first`
     if (i > 1 && (path !== webStage.path || n !== webStage.total || i > webStage.count + 1)) {
       const same = path === webStage.path && n === webStage.total
@@ -354,7 +370,7 @@ function webCommand(cmd) {
     if (webStage.path === path) webStage.total = webStage.count = 0
     return webPages[path] ? `OK - removed ${path}, serving the built-in page` : `OK - removed ${path}`
   }
-  return 'Err - web commands: web.put, web.get, web.list, web.rm, web.reset'
+  return 'Err - web commands: web.put, web.get, web.list, web.rm, web.reset, web.cfg, web.set'
 }
 
 // The Web Room's forum, as the firmware's: posts by people in the contacts (and one who isn't), and one of yours, from
@@ -406,8 +422,15 @@ function forumCommand(cmd) {
 function cliReply(cmd, node) {
   // Only the room's admin may run commands; others get no reply, as from the firmware.
   if (node?.name === 'Web Room') {
-    if (!logins.get(node.publicKey.toString('hex'))) return ''
-    return cmd.startsWith('web.') ? webCommand(cmd) : /^forum(\.|$)/.test(cmd) ? forumCommand(cmd) : cliReply(cmd)
+    const room = node.publicKey.toString('hex')
+    if (!logins.get(room)) return ''
+    const reply = roomAdmin.command(cmd) ?? (cmd.startsWith('web.') ? webCommand(cmd) : /^forum(\.|$)/.test(cmd) ? forumCommand(cmd) : cliReply(cmd))
+    // Taken off the list, or a password changed: logged out, as the firmware no longer knows us.
+    if (!roomAdmin.has(self.publicKey)) {
+      logins.delete(room)
+      roles.delete(room)
+    }
+    return reply
   }
   const c = cmd.trim()
   if (node && /^region\b/.test(c) && node.name !== 'Summit Repeater') return regionsOf(node).command(c)
@@ -467,7 +490,9 @@ const server = net.createServer((sock) => {
     const m = /^GET (\/\S{0,24})(?: ([0-9a-f]{8}))?$/.exec(text)
     if (!m) return
     const path = m[1]
-    const chunks = forum.parsePath(path) ? forum.page(path) : servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
+    const isForum = !!forum.parsePath(path)
+    const mayRead = roomAdmin.mayRead(roles.get(room.publicKey.toString('hex')) ?? 0, isForum)
+    const chunks = !mayRead ? MEMBERS_ONLY_PAGE : isForum ? forum.page(path) : servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
     const base = now()
     if (m[2] && m[2] === crypto.createHash('sha256').update(chunks.join('\n')).digest('hex').slice(0, 8)) {
       later(1500, () => queueDm(room, `~= ${path} ${m[2]}`, 0, [[]], 0, base))
@@ -490,13 +515,13 @@ const server = net.createServer((sock) => {
     let reply
     if (del) {
       if (!at || at.topic < 1 || at.page !== 1 || !/^[0-9a-f]{1,8}$/i.test(body)) reply = `~! ${path} use DEL /b/<id> <post time in hex>`
-      else if (!roles.get(key)) reply = `~! ${path} this login is read only: log in with the password to delete`
+      else if ((roles.get(key) ?? 0) < 2) reply = `~! ${path} this login is read only: log in with the password to delete`
       else {
         const r = forum.removeBy(at.topic, parseInt(body, 16), me, roles.get(key) === 3)
         reply = r.why ? `~! ${path} ${r.why}` : `~- ${r.gone ? '/b' : path}`
       }
     } else if (!at || at.topic < 0) reply = `~! ${path} post to /b for a new topic, or to /b/<id> to reply`
-    else if (!roles.get(key)) reply = `~! ${path} this login is read only: log in with the password to post`
+    else if ((roles.get(key) ?? 0) < 2) reply = `~! ${path} this login is read only: log in with the password to post`
     else {
       const r = forum.post(at.topic, me, now(), body)
       reply = r.id ? `~+ ${forum.lastPagePath(r.id)}` : `~! ${path} ${r.why}`
@@ -755,12 +780,14 @@ const server = net.createServer((sock) => {
         if (!c) return send(err(ERR_NOT_FOUND))
         const pw = f.subarray(33).toString('utf8')
         send(sent(newTag(), false, 4000))
-        const admin = pw === 'admin'
-        const okLogin = admin || pw === '' || (c.type === 3 && pw === 'hello')
+        // The Web Room as the firmware: its own passwords, guests only when it lets them in, and its list of users.
+        const role = c.name === 'Web Room' ? roomAdmin.login(self.publicKey, pw) : pw === 'admin' ? 3 : pw === '' ? 0 : c.type === 3 && pw === 'hello' ? 2 : null
+        const okLogin = role !== null
+        const admin = role === 3
         if (okLogin) logins.set(c.publicKey.toString('hex'), admin)
-        if (okLogin) roles.set(c.publicKey.toString('hex'), admin ? 3 : c.type === 3 && pw === 'hello' ? 2 : 0)
+        if (okLogin) roles.set(c.publicKey.toString('hex'), role)
         return remote(w().u8(okLogin ? Push.LoginSuccess : Push.LoginFail).u8(admin ? 1 : 0).bytes(c.publicKey.subarray(0, 6))
-          .u32(now()).u8(admin ? 3 : c.type === 3 && pw === 'hello' ? 2 : 0).u8(1).get())
+          .u32(now()).u8(role ?? 0).u8(1).get())
       }
       case Cmd.Logout:
         logins.delete(f.subarray(1, 33).toString('hex'))

@@ -11,7 +11,23 @@ import type { Contact } from '@/lib/meshcore/types'
 import { cn } from '@/lib/utils'
 import { contactName } from '@/store/notes'
 
-export function LoginForm({ contact, compact, hint, wide }: { contact: Contact; compact?: boolean; hint?: string; /** A full-width button. */ wide?: boolean }) {
+export function LoginForm({
+  contact,
+  compact,
+  hint,
+  wide,
+  onLoggedIn,
+  placeholder = 'Password (blank for guest)',
+}: {
+  contact: Contact
+  compact?: boolean
+  hint?: string
+  /** A full-width button. */
+  wide?: boolean
+  onLoggedIn?: () => void
+  /** For the compact form's box. */
+  placeholder?: string
+}) {
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -24,7 +40,10 @@ export function LoginForm({ contact, compact, hint, wide }: { contact: Contact; 
     setBusy(true)
     try {
       const r = await loginTo(contact, password, remember)
-      if (r.success) toast.success(`Logged in to ${contactName(contact)}`, { description: roleName(r) })
+      if (r.success) {
+        toast.success(`Logged in to ${contactName(contact)}`, { description: roleName(r) })
+        onLoggedIn?.()
+      }
       else toast.error('Login refused', { description: 'Wrong password, or guest access is off.' })
     } catch (e) {
       toast.error('No reply', { description: errorText(e) })
@@ -54,7 +73,7 @@ export function LoginForm({ contact, compact, hint, wide }: { contact: Contact; 
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           maxLength={15}
-          placeholder="Password (blank for guest)"
+          placeholder={placeholder}
           className="h-8 w-56"
           aria-label="Password"
         />

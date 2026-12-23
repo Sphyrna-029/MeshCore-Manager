@@ -21,7 +21,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { PAGE_TEMPLATES, type PageTemplate } from '@/lib/pageTemplates'
-import { listRoomPages, NoPageError, publishRoomPage, readRoomPage, removeRoomPage } from '@/lib/roomPage'
+import { listRoomPages, NoPageError, publishRoomPage, readRoomPage, removeRoomPage, roomPageLimits } from '@/lib/roomPage'
+import { DEFAULT_PAGE_LIMITS, knownPageLimits, type PageLimits } from '@/lib/roomSettings'
 import { SITE_TEMPLATES, type SiteTemplate } from '@/lib/siteTemplates'
 import { errorText } from '@/lib/session'
 import { cn } from '@/lib/utils'
@@ -29,7 +30,6 @@ import {
   chunkBodyMax,
   contrast,
   linkTarget,
-  PAGE_MAX_CHUNKS,
   pageTheme,
   splitPage,
   splitTheme,
@@ -109,12 +109,14 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const area = useRef<HTMLTextAreaElement>(null)
 
-  const chunkMax = chunkBodyMax(path)
+  /** How big a page the room takes (its page settings): 3 full packets until it says. */
+  const [limits, setLimits] = useState<PageLimits>(() => knownPageLimits(keyHex) ?? DEFAULT_PAGE_LIMITS)
+  const chunkMax = chunkBodyMax(path, limits.size)
   const source = compose(colorsOn, colors, font, text)
   const split = useMemo(() => splitPage(source, chunkMax), [source, chunkMax])
   const dirty = phase === 'ready' && source !== baseline
   const themeBytes = textBytes(themeLine({ ...(colorsOn ? colors : {}), font }))
-  const tooLong = split.chunks.length > PAGE_MAX_CHUNKS
+  const tooLong = split.chunks.length > limits.chunks
   const empty = !text.trim()
   const isHtml = text.trimStart().startsWith('<')
   /** Lines of the text box (the theme line aside) that will be broken in two. */
@@ -147,6 +149,8 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
     } catch {
       setListState('failed')
     }
+    // Asked once a session: the room's page settings, if it has any.
+    roomPageLimits(keyHex).then(setLimits, () => {})
   }
 
   // Read the page from the room; one it has no page for is a new one. The list of pages comes after the first page.
@@ -573,7 +577,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                 The room keeps {list!.max} pages and has no room for this one. Delete a page first.
               </p>
             )}
-            <SizeMeter split={split} longLines={longLines} max={chunkMax} />
+            <SizeMeter split={split} longLines={longLines} max={chunkMax} maxChunks={limits.chunks} />
             {canRemove && (
               <div className="flex shrink-0 justify-end border-t px-2 py-1">
                 <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled={working} onClick={() => setConfirm('remove')}>
@@ -634,6 +638,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
       <SiteInstallDialog
         keyHex={keyHex}
         site={site}
+        limits={limits}
         list={list}
         listFailed={listState === 'failed'}
         onRetryList={() => void refreshList()}
@@ -660,6 +665,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
         }}
       />
       <NewPageDialog
+        packetSize={limits.size}
         open={newOpen}
         onOpenChange={setNewOpen}
         existing={list?.pages.map((p) => p.path) ?? []}
@@ -673,7 +679,19 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
 }
 
 /** Asks for the path of a page to add. */
-function NewPageDialog({ open, onOpenChange, existing, onCreate }: { open: boolean; onOpenChange: (o: boolean) => void; existing: string[]; onCreate: (path: string) => void }) {
+function NewPageDialog({
+  packetSize,
+  open,
+  onOpenChange,
+  existing,
+  onCreate,
+}: {
+  packetSize: number
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  existing: string[]
+  onCreate: (path: string) => void
+}) {
   const [value, setValue] = useState('/')
   useEffect(() => {
     if (open) setValue('/')
@@ -707,7 +725,7 @@ function NewPageDialog({ open, onOpenChange, existing, onCreate }: { open: boole
             <Label htmlFor="new-page-path">Path</Label>
             <Input id="new-page-path" value={value} onChange={(e) => setValue(e.target.value)} placeholder="/news" autoFocus className="font-mono" aria-invalid={!!problem && p !== '/'} />
             <p className={cn('text-xs', problem && p !== '/' ? 'text-destructive' : 'text-muted-foreground')}>
-              {problem && p !== '/' ? problem : ok ? `Each packet of ${p} holds up to ${chunkBodyMax(p)} bytes: the path takes up room in every one.` : 'Like /news or /map. Shorter paths leave more room for text.'}
+              {problem && p !== '/' ? problem : ok ? `Each packet of ${p} holds up to ${chunkBodyMax(p, packetSize)} bytes: the path takes up room in every one.` : 'Like /news or /map. Shorter paths leave more room for text.'}
             </p>
           </div>
           <DialogFooter>
@@ -911,12 +929,12 @@ function ThemeBar(props: {
 }
 
 /** How full each packet is, and whether the page fits in the most a room sends. */
-function SizeMeter({ split, longLines, max }: { split: PageSplit; longLines: number[]; max: number }) {
+function SizeMeter({ split, longLines, max, maxChunks }: { split: PageSplit; longLines: number[]; max: number; maxChunks: number }) {
   const n = split.chunks.length
-  const over = n > PAGE_MAX_CHUNKS
-  // The page's text with its line breaks, less what three full packets hold: a cut at least this big is needed.
-  const overBy = split.bytes + (n - 1) - (PAGE_MAX_CHUNKS * max + PAGE_MAX_CHUNKS - 1)
-  const slots = Math.max(n, PAGE_MAX_CHUNKS)
+  const over = n > maxChunks
+  // The page's text with its line breaks, less what the room's full packets hold: a cut at least this big is needed.
+  const overBy = split.bytes + (n - 1) - (maxChunks * max + maxChunks - 1)
+  const slots = Math.max(n, maxChunks)
   return (
     <div className="shrink-0 space-y-1.5 border-t px-3 py-2" aria-live="polite">
       <div className="flex gap-1" aria-hidden>
@@ -924,15 +942,15 @@ function SizeMeter({ split, longLines, max }: { split: PageSplit; longLines: num
           const used = split.chunks[i] !== undefined ? textBytes(split.chunks[i]) : 0
           return (
             <div key={i} className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" title={used ? `Packet ${i + 1}: ${used} of ${max} bytes` : `Packet ${i + 1}: not needed`}>
-              <div className={cn('h-full rounded-full', i >= PAGE_MAX_CHUNKS ? 'bg-destructive' : 'bg-primary')} style={{ width: `${(used / max) * 100}%` }} />
+              <div className={cn('h-full rounded-full', i >= maxChunks ? 'bg-destructive' : 'bg-primary')} style={{ width: `${(used / max) * 100}%` }} />
             </div>
           )
         })}
       </div>
       <p className={cn('text-xs', over ? 'text-destructive' : 'text-muted-foreground')}>
         {over
-          ? `Too long: that's ${n} packets, and a room sends ${PAGE_MAX_CHUNKS} at most. Cut at least ${overBy} bytes.`
-          : `${split.bytes} bytes · ${plural(n, 'packet')} of ${PAGE_MAX_CHUNKS} · up to ${max} bytes each`}
+          ? `Too long: that's ${n} packets, and this room sends ${maxChunks} at most. Cut at least ${overBy} bytes.`
+          : `${split.bytes} bytes · ${plural(n, 'packet')} of ${maxChunks} · up to ${max} bytes each`}
       </p>
       {longLines.length > 0 && (
         <p className="text-xs text-amber-700 dark:text-amber-400">

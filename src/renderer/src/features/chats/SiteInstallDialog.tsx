@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from '@/components/ui/label'
 import { publishRoomPage, removeRoomPage } from '@/lib/roomPage'
 import { errorText } from '@/lib/session'
+import type { PageLimits } from '@/lib/roomSettings'
 import type { SiteTemplate } from '@/lib/siteTemplates'
 import { chunkBodyMax, splitPage, type RoomPages } from '@/lib/webpage'
 
@@ -18,6 +19,8 @@ interface Props {
   keyHex: string
   /** The site to put on the room; the dialog is open while it is set. */
   site: SiteTemplate | null
+  /** How big a page the room takes. */
+  limits: PageLimits
   list: RoomPages | null
   listFailed: boolean
   onRetryList: () => void
@@ -35,7 +38,7 @@ interface Props {
  * says so, then uploads each page (the home page last, so the old one stays until the site is complete). Over the mesh
  * that is a command per packet, so it shows its progress, and can stop and carry on from where it stopped.
  */
-export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList, unsaved, onClose, onChanged, onDone }: Props) {
+export function SiteInstallDialog({ keyHex, site, limits, list, listFailed, onRetryList, unsaved, onClose, onChanged, onDone }: Props) {
   const [removeOthers, setRemoveOthers] = useState(false)
   const [phase, setPhase] = useState<'review' | 'running' | 'stopped'>('review')
   const [steps, setSteps] = useState<Step[]>([])
@@ -56,7 +59,12 @@ export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList,
     setRate(null)
   }, [site])
 
-  const pages = useMemo(() => (site ? site.pages.map((p) => ({ path: p.path, chunks: splitPage(p.source, chunkBodyMax(p.path)).chunks })) : []), [site])
+  const pages = useMemo(
+    () => (site ? site.pages.map((p) => ({ path: p.path, chunks: splitPage(p.source, chunkBodyMax(p.path, limits.size)).chunks })) : []),
+    [site, limits.size],
+  )
+  /** Pages longer than the room's page settings let in. */
+  const tooLong = pages.filter((p) => p.chunks.length > limits.chunks)
   const packets = pages.reduce((n, p) => n + p.chunks.length, 0)
   const bytes = site ? site.pages.reduce((n, p) => n + new TextEncoder().encode(p.source).length, 0) : 0
 
@@ -70,7 +78,7 @@ export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList,
     const free = list.max - list.stored
     return { others, replaced, needed, free, tooSmall: list.max < pages.length, short: needed > free }
   }, [list, pages])
-  const canStart = !!check && !check.tooSmall && (!check.short || removeOthers)
+  const canStart = !!check && !check.tooSmall && !tooLong.length && (!check.short || removeOthers)
 
   const total = steps.reduce((n, s) => n + units(s), 0)
   const current = steps[Math.min(next, steps.length - 1)]
@@ -156,7 +164,13 @@ export function SiteInstallDialog({ keyHex, site, list, listFailed, onRetryList,
                 </li>
               )}
             </ul>
-            {!check ? (
+            {tooLong.length > 0 ? (
+              <p className="text-destructive">
+                {tooLong.length === 1 ? 'One page is' : `${tooLong.length} pages are`} too long for this room, which takes {limits.chunks}{' '}
+                {limits.chunks === 1 ? 'packet' : 'packets'} of {limits.size} bytes a page: <span className="font-mono">{tooLong.slice(0, 6).map((p) => p.path).join(', ')}</span>
+                {tooLong.length > 6 && ` and ${tooLong.length - 6} more`}. Raise the room's page settings first.
+              </p>
+            ) : !check ? (
               listFailed ? (
                 <p className="flex items-center gap-2 text-destructive">
                   Couldn't list the room's pages.

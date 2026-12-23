@@ -785,13 +785,14 @@ export function themeLine(t: ThemeFields): string {
 }
 
 /**
- * The longest chunk of the page at `path`. The path is repeated at the top of every packet, and an upload command for
- * any page but the home page spells it out too: `web.put /news 1/3` and a line break, in the 160 bytes a command holds.
+ * The longest chunk of the page at `path`, in packets of `packetSize` bytes of text (155 at most, a room's setting).
+ * The path is repeated at the top of every packet, `~1/3 /news` and a line break, and an upload command for any page
+ * but the home page spells it out too: `web.put /news 1/3` and a line break, in the 160 bytes a command holds.
  */
-export function chunkBodyMax(path: string): number {
-  if (path === '/') return CHUNK_BODY_MAX
+export function chunkBodyMax(path: string, packetSize = 155): number {
   const n = textBytes(path)
-  return Math.min(149 - n, 160 - (13 + n))
+  const served = packetSize - (6 + n)
+  return Math.min(served, path === '/' ? CHUNK_BODY_MAX : 160 - (13 + n))
 }
 
 /** A path a room can store a page at: `/` and up to 23 more characters, no spaces. */

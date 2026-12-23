@@ -10,6 +10,13 @@ export async function savedPassword(contact: Contact): Promise<string | undefine
   return (await db.auth.get([deviceKey, toHex(contact.publicKey)]))?.password
 }
 
+/** Changes the password remembered for a node, if there is one (after an admin changed it on the node). */
+export async function updateSavedPassword(contact: Contact, password: string) {
+  const deviceKey = useMesh.getState().deviceKey
+  const key = toHex(contact.publicKey)
+  if (deviceKey && (await db.auth.get([deviceKey, key]))) await db.auth.put({ deviceKey, key, password })
+}
+
 /** Log in to a repeater, room server or sensor. Remembers the password when asked. */
 export async function loginTo(contact: Contact, password: string, remember: boolean): Promise<LoginResult> {
   const res = await requireClient().login(contact.publicKey, password)

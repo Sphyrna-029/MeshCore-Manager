@@ -91,7 +91,8 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Forum**: a room's `/b` page lists its topics, latest first; open one to read its posts and reply, or start a new
   topic from the list. The room builds these pages itself, so they cost nothing until someone opens them, and a post
   is one packet to the room: a title up to 40 bytes and text up to 120. Posts carry the poster's key, so names can't
-  be faked. Read-only guests can read but not post, and anyone but an admin can post 5 times an hour. When the room
+  be faked. Read-only guests can read but not post, and anyone but an admin can post 5 times an hour (a room
+  setting). When the room
   runs out of space, the topic that has been quiet longest goes, whole. Pages are packed full: a long post goes on
   into the next packet, a topic's title comes only on its first page, and the app draws the links back to the forum
   and to earlier posts, so a page holds 2 full-length posts or 5 of 50 bytes. You can delete your own posts (your
@@ -99,6 +100,23 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   haven't seen are marked, from what this device has loaded, so it costs no airtime. Like pages, the forum only loads
   in direct range of the room. The mock radio's Web Room has a forum with one post of yours: log in with `hello` to
   post, or `admin` to delete any post.
+- **Room settings**: logged in as a web room's admin, the gear next to **Edit** opens its settings, over console
+  commands like the editor, so they work from anywhere on the mesh.
+  - **Who can read**: the pages, the forum and the chat can each be open to anyone or kept for members. Members
+    know the room password or are on the list of users; anyone else can log in as a guest and read what's open. A
+    guest who asks for a members-only page gets one saying so, with a box for the password under it.
+  - **Passwords**: the room password (changing it logs out everyone who used the old one) and the admin password.
+  - **Users**: everyone the room knows, with when it last heard them. People on the list get in by their key, with
+    or without the password, as admin, member, read only (reads everything, posts nothing) or blocked (can't log in
+    at all). Add someone from your contacts or by their key, change their role, or take them off the list. Those
+    logged in with the password, or as guests, can be put on the list from here too.
+  - **Pages**: packets per page (1 to 6), packet size (80 to 155 bytes), tries per packet and the gap between
+    packets. The editor and the Templates upload follow the room's sizes; pages already on the room keep theirs.
+    Forum pages are built by the room and always use 3 full packets.
+  - **Forum**: posts an hour for each member, or no limit.
+
+  These need the room server firmware with settings; on older firmware the page says so. The mock radio's Web Room
+  has them, with a few users on its list to start with.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.
   Messages received while the app is connected keep every copy heard, so you can compare the routes a flood took,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronUp, Globe, Pencil, RotateCw } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronUp, Globe, Pencil, RotateCw, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -35,7 +35,10 @@ import {
 } from '@/lib/webpage'
 import { ForumComposer } from './ForumComposer'
 import { PageDocument } from './PageDocument'
+import { useMesh } from '@/store/mesh'
+import { LoginForm } from '../remote/LoginForm'
 import { PageEditor } from './PageEditor'
+import { RoomSettings } from './RoomSettings'
 import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
 import { isUnread, markSeen, useForumSeen } from '@/store/forumSeen'
 import { keepTrail, usePageTrails } from '@/store/pageTrails'
@@ -63,6 +66,8 @@ interface Props {
  */
 export function PageView({ convKey, contact, messages, canSend, isAdmin, offline = false }: Props) {
   const [editing, setEditing] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
   /** The time of the forum post the admin asked to delete. */
   const [deleting, setDeleting] = useState<number | null>(null)
   const pages = useMemo(() => collectPages(messages), [messages])
@@ -222,10 +227,16 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       />
     )
   }
+  if (settingsOpen && isAdmin) return <RoomSettings contact={contact} onClose={() => setSettingsOpen(false)} />
   const edit = isAdmin && (
-    <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
-      <Pencil className="size-3.5" /> Edit
-    </Button>
+    <>
+      <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
+        <Pencil className="size-3.5" /> Edit
+      </Button>
+      <Button size="icon" variant="ghost" className="size-8" disabled={!canSend} aria-label="Room settings" title="Who can read, passwords, users and page size" onClick={() => setSettingsOpen(true)}>
+        <Settings className="size-4" />
+      </Button>
+    </>
   )
 
   return (
@@ -285,6 +296,12 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
             ) : undefined
           }
         >
+          {/* A guest asked for what the room keeps for members: the password, right here. */}
+          {page.complete && page.total === 1 && login && !login.isAdmin && !((login.aclPermissions ?? 0) & 3) && /^# Members only$/m.test(page.source) && (
+            <div className="mt-6 rounded-lg border bg-background p-4 text-foreground">
+              <LoginForm contact={contact} compact placeholder="Room password" onLoggedIn={() => void ask(path, true)} />
+            </div>
+          )}
           {!page.complete &&
             page.bodies.map((b, i) =>
               b === undefined ? (
