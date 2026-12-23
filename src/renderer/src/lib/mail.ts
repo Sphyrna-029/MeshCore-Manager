@@ -22,6 +22,8 @@ export const MAIL_MAX_AGE_SECS = 7 * 24 * 3600
 export const MAIL_KEY_HEX = 16
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+const HOUR = 3600_000
+const DAY = 24 * HOUR
 
 /** Leaves a message for the person whose key (hex) starts with `to`. */
 export const mailRequest = (to: string, text: string) => `POST ${MAIL_PATH} ${to.slice(0, MAIL_KEY_HEX).toLowerCase()} ${oneLine(text)}`
@@ -78,8 +80,8 @@ export function isMailTraffic(m: MailMessage, roomKey: string): boolean {
 export type SentStatus =
   | { kind: 'sending' }
   | { kind: 'failed' }
-  /** The room has it, and keeps it until they log in or it is too old. */
-  | { kind: 'waiting'; time: number }
+  /** The room has it, and keeps it until they log in or it is too old. time: its id; since: when we heard (ms). */
+  | { kind: 'waiting'; time: number; since: number }
   | { kind: 'delivered'; at: number }
   | { kind: 'refused'; why: string }
   | { kind: 'expired' }
@@ -87,8 +89,8 @@ export type SentStatus =
   | { kind: 'unknown' }
 
 export type MailItem =
-  /** at: when it was left; got: when it came here. */
-  | { kind: 'in'; key: string; from: string; text: string; at: number; got: number }
+  /** at: when it was left, or when it came here (got) if the room's clock can't be right; left says which. */
+  | { kind: 'in'; key: string; from: string; text: string; at: number; got: number; left: boolean }
   | { kind: 'out'; key: string; to: string; text: string; at: number; status: SentStatus }
 
 /**
@@ -98,7 +100,7 @@ export type MailItem =
 export function collectMail(messages: MailMessage[], roomKey: string, now: number): MailItem[] {
   const out: (MailItem & { kind: 'out' })[] = []
   const items: MailItem[] = []
-  const receipts: { to: string; time: number; at: number }[] = []
+  const receipts: { to: string; time: number; at: number; got: number }[] = []
   for (const m of messages) {
     if (m.direction === 'out') {
       const req = parseMailRequest(m.text)
@@ -114,23 +116,29 @@ export function collectMail(messages: MailMessage[], roomKey: string, now: numbe
     if (answer) {
       // The oldest of ours still waiting for an answer, to the same person if the room said who.
       const mine = out.find((o) => (o.status.kind === 'sending' || o.status.kind === 'unknown') && (answer.to === null || o.to === answer.to) && o.at <= m.receivedAt)
-      if (mine) mine.status = answer.kind === 'taken' ? { kind: 'waiting', time: answer.time } : { kind: 'refused', why: answer.why }
+      if (mine) mine.status = answer.kind === 'taken' ? { kind: 'waiting', time: answer.time, since: m.receivedAt } : { kind: 'refused', why: answer.why }
       continue
     }
     const mail = parseMailDelivery(m.text)
     if (mail) {
-      items.push({ kind: 'in', key: `i${m.senderTimestamp}|${mail.from}`, from: mail.from, text: mail.text, at: m.senderTimestamp * 1000, got: m.receivedAt })
+      // The room stamps mail with its own clock, which is wrong after a reset until someone sets it: a time after it came,
+      // or older than the room keeps mail, can't be when it was left.
+      const at = m.senderTimestamp * 1000
+      const left = at <= m.receivedAt + HOUR && m.receivedAt - at <= MAIL_MAX_AGE_SECS * 1000 + DAY
+      items.push({ kind: 'in', key: `i${m.senderTimestamp}|${mail.from}`, from: mail.from, text: mail.text, at: left ? at : m.receivedAt, got: m.receivedAt, left })
       continue
     }
     const receipt = parseMailReceipt(m.text)
-    if (receipt) receipts.push({ ...receipt, at: m.senderTimestamp * 1000 })
+    if (receipt) receipts.push({ ...receipt, at: m.senderTimestamp * 1000, got: m.receivedAt })
   }
   for (const o of out) {
     if (o.status.kind !== 'waiting') continue
     const { time } = o.status
     const receipt = receipts.find((r) => r.to === o.to && r.time === time)
-    if (receipt) o.status = { kind: 'delivered', at: receipt.at }
-    else if (now - time > MAIL_MAX_AGE_SECS) o.status = { kind: 'expired' }
+    // Delivered by the room's clock, unless that can't be: before we sent it, or after the receipt came.
+    if (receipt) o.status = { kind: 'delivered', at: receipt.at >= o.at - HOUR && receipt.at <= receipt.got + HOUR ? receipt.at : receipt.got }
+    // A week by our clock since the room took it, not by the room's, which may be far behind.
+    else if (now * 1000 - o.status.since > MAIL_MAX_AGE_SECS * 1000) o.status = { kind: 'expired' }
   }
   // A message the room delivered twice (its ACK got lost) shows once.
   const seen = new Set<string>()

@@ -43,11 +43,26 @@ describe('collectMail', () => {
     const heard = collectMail([out(mailRequest(BOB, 'hi'), 1000)], ROOM, now)
     expect(heard[0]).toMatchObject({ status: { kind: 'unknown' } })
     const taken = [out(mailRequest(BOB, 'hi'), 1000), room(`~m+ ${BOB} 000003e9`, 1001)]
-    expect(collectMail(taken, ROOM, now)[0]).toMatchObject({ status: { kind: 'waiting', time: 0x3e9 } })
+    expect(collectMail(taken, ROOM, now)[0]).toMatchObject({ status: { kind: 'waiting', time: 0x3e9, since: 1001_000 } })
     const done = [...taken, room(`~m> ${BOB} 000003e9`, 3000)]
     expect(collectMail(done, ROOM, now)[0]).toMatchObject({ status: { kind: 'delivered', at: 3000_000 } })
-    // A week on with no receipt: the room let it go.
-    expect(collectMail(taken, ROOM, 0x3e9 + MAIL_MAX_AGE_SECS + 1)[0]).toMatchObject({ status: { kind: 'expired' } })
+    // A week on with no receipt, by our clock: the room let it go.
+    expect(collectMail(taken, ROOM, 1001 + MAIL_MAX_AGE_SECS - 10)[0]).toMatchObject({ status: { kind: 'waiting' } })
+    expect(collectMail(taken, ROOM, 1001 + MAIL_MAX_AGE_SECS + 1)[0]).toMatchObject({ status: { kind: 'expired' } })
+  })
+  it("isn't fooled by a room whose clock is months behind", () => {
+    const now = 1_798_000_000 // December 2026
+    const behind = 1_772_323_200 // 1 March 2026, where a T-Beam's clock starts after a reset
+    const taken = [out(mailRequest(BOB, 'hi'), now - 60), room(`~m+ ${BOB} ${behind.toString(16)}`, behind, (now - 59) * 1000)]
+    expect(collectMail(taken, ROOM, now)[0]).toMatchObject({ status: { kind: 'waiting' } })
+    // Its receipt says March: delivered when it came, then.
+    const done = [...taken, room(`~m> ${BOB} ${behind.toString(16)}`, behind + 30, (now - 5) * 1000)]
+    expect(collectMail(done, ROOM, now)[0]).toMatchObject({ status: { kind: 'delivered', at: (now - 5) * 1000 } })
+    // Mail it stamped in March came just now.
+    const mail = collectMail([room(`~m ${ALICE} hi`, behind, now * 1000)], ROOM, now)[0]
+    expect(mail).toMatchObject({ kind: 'in', at: now * 1000, left: false })
+    // With its clock right, when it was left.
+    expect(collectMail([room(`~m ${ALICE} hi`, now - 7200, now * 1000)], ROOM, now)[0]).toMatchObject({ at: (now - 7200) * 1000, left: true })
   })
   it('matches answers to messages in order, per person', () => {
     const msgs = [

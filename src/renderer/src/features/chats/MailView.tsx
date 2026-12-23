@@ -141,7 +141,7 @@ function MailRow({ item, fresh, onReply }: { item: MailItem; fresh: boolean; onR
           {item.kind === 'out' && <span className="shrink-0 text-muted-foreground">To</span>}
           {name}
           <span className="shrink-0 text-xs text-muted-foreground" title={new Date(item.at).toLocaleString()}>
-            {item.kind === 'in' ? `left ${relativeTime(item.at)}` : relativeTime(item.at)}
+            {item.kind === 'in' ? `${item.left ? 'left' : 'came'} ${relativeTime(item.at)}` : relativeTime(item.at)}
           </span>
           {fresh && <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="New" />}
           {onReply && (
