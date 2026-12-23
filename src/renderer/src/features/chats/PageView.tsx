@@ -27,7 +27,9 @@ import {
   FORUM_PATH,
   forumPlace,
   forumPrevious,
+  forumStarter,
   forumTitle,
+  forumTopicInfo,
   latestPostTime,
   linkTarget,
   pageRequest,
@@ -175,8 +177,34 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
   useEffect(() => {
     if (topicId !== null && shownSource) markSeen(convKey, topicId, latestPostTime(shownSource))
   }, [convKey, topicId, shownSource])
-  /** A topic's title on its later pages, which the room leaves out: from its first page or the topics, saved here. */
-  const title = place?.kind === 'topic' && place.page > 1 ? (forumTitle(pages, place.id) ?? `Topic ${place.id}`) : null
+  /** A page of a topic with its posts, rather than the room saying the page is gone. */
+  const thread = place?.kind === 'topic' && !!page && /^@[0-9a-f]{8} [0-9a-f]{8}/m.test(page.source)
+  /** The forum's header: a topic's title (the room sends it only on the first page), what is known of it, and the page. */
+  const forumHeader = useMemo(() => {
+    if (!place || !page) return null
+    if (place.kind === 'topics') return { title: 'Forum', about: place.page > 1 ? `Page ${place.page}` : null }
+    if (!thread) return null
+    const info = forumTopicInfo(pages, place.id)
+    const postsHere = page.source.split('\n').filter((l) => l.startsWith('@')).length
+    // The latest post in any page of this topic saved here.
+    const seenLatest = Math.max(
+      0,
+      ...pages.filter((p) => p.path === `${FORUM_PATH}/${place.id}` || p.path.startsWith(`${FORUM_PATH}/${place.id}/`)).map((p) => latestPostTime(p.source)),
+    )
+    // A first page with no more after it has every post, unless it's an older copy (a later page has newer posts).
+    // Otherwise the topic list says how many, if it was saved after the latest post here: an older one counts too few.
+    const whole =
+      place.page === 1 && page.complete && !page.source.includes(`=> ${FORUM_PATH}/${place.id}/2`) && latestPostTime(page.source) >= seenLatest
+    const posts = whole ? postsHere : info && info.time >= seenLatest ? info.posts : null
+    const latest = Math.max(info?.time ?? 0, seenLatest)
+    const about = [
+      posts ? `${posts} ${posts === 1 ? 'post' : 'posts'}` : null,
+      latest ? `latest ${relativeTime(latest * 1000)}` : null,
+      place.page > 1 ? `page ${place.page}` : null,
+    ].filter(Boolean)
+    const text = about.join(' · ')
+    return { title: forumTitle(pages, place.id) ?? `Topic ${place.id}`, about: text ? text.charAt(0).toUpperCase() + text.slice(1) : null }
+  }, [place?.kind, place?.page, topicId, page, pages, thread, now]) // eslint-disable-line react-hooks/exhaustive-deps -- place is made anew each render
   function back() {
     keepTrail(convKey, goBack(trail, Date.now())) // shown from what arrived before; reload asks again
   }
@@ -276,10 +304,13 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
           onDeletePost={canSend && !offline && place?.kind === 'topic' && !unposting ? setDeleting : undefined}
           deleteAny={isAdmin}
           unread={place?.kind === 'topics' ? (topic, last) => isUnread(seen, topic, last) : undefined}
+          forum={place?.kind === 'topics' || thread ? place : null}
+          complete={page.complete}
+          starter={place?.kind === 'topic' ? forumStarter(pages, place.id) : null}
           before={
-            place && (place.kind === 'topic' || previous) ? (
-              <div className="mb-2">
-                <div className="flex items-center gap-4 text-sm">
+            place && (place.kind === 'topic' || previous || forumHeader) ? (
+              <div className="mb-4">
+                <div className="flex items-center gap-4 text-sm empty:hidden">
                   {place.kind === 'topic' && (
                     <ForumNavButton onClick={() => go(FORUM_PATH)} disabled={offline ? !saved.has(FORUM_PATH) : !canSend}>
                       <ArrowLeft className="size-4" aria-hidden /> Forum
@@ -291,7 +322,12 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
                     </ForumNavButton>
                   )}
                 </div>
-                {title && <h1 className="mt-3 mb-3 text-2xl font-semibold tracking-tight">{title}</h1>}
+                {forumHeader && (
+                  <div className={cn(place.kind === 'topic' || previous ? 'mt-3' : 'mt-1')}>
+                    <h1 className="text-2xl font-semibold tracking-tight">{forumHeader.title}</h1>
+                    {forumHeader.about && <p className="mt-1 text-sm text-muted-foreground">{forumHeader.about}</p>}
+                  </div>
+                )}
               </div>
             ) : undefined
           }

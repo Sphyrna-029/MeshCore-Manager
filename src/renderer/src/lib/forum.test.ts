@@ -6,6 +6,8 @@ import {
   forumPlace,
   forumPrevious,
   forumTitle,
+  forumStarter,
+  forumTopicInfo,
   latestPostTime,
   isForumPath,
   isPageTraffic,
@@ -134,6 +136,26 @@ describe('forum pages', () => {
     expect(forumTitle([page('/b', LIST_PAGE)], 7)).toBeNull()
     // The latest saved answer wins: the topic list may have an older copy.
     expect(forumTitle([page('/b/1', '# Old title\n@a1b2c3d4 6949500c hi'), page('/b/1', '# New title\n@a1b2c3d4 6949500c hi')], 1)).toBe('New title')
+  })
+
+  it("finds a topic's posts and latest time from a saved list of topics", () => {
+    const page = (path: string, text: string) => ({ path, bodies: [text] })
+    expect(forumTopicInfo([page('/b', LIST_PAGE)], 1)).toEqual({ posts: 2, time: 0x69495e1c })
+    expect(forumTopicInfo([page('/b/p2', '#12 7 69495e80 Old one')], 12)).toEqual({ posts: 7, time: 0x69495e80 })
+    // Not topic 21, and not a topic's own page.
+    expect(forumTopicInfo([page('/b', '#21 4 69495e80 Other')], 2)).toBeNull()
+    expect(forumTopicInfo([page('/b/1', TOPIC_PAGE)], 1)).toBeNull()
+    // The latest saved list wins.
+    expect(forumTopicInfo([page('/b', LIST_PAGE), page('/b', '#1 3 69495ee4 Water tower repeater down?')], 1)).toEqual({ posts: 3, time: 0x69495ee4 })
+  })
+
+  it("finds who started a topic from its first page", () => {
+    const page = (path: string, text: string) => ({ path, bodies: [text] })
+    expect(forumStarter([page('/b/1', TOPIC_CHUNKS[0])], 1)).toBe('a1b2c3d4')
+    expect(forumStarter([page('/b/1', '# Quiet\n@c0ffee11 6949500c')], 1)).toBe('c0ffee11')
+    expect(forumStarter([page('/b/1/2', '@e5f6a7b8 6949500c hi')], 1)).toBeNull()
+    expect(forumStarter([page('/b/1', '# Not here\nThat page is gone.')], 1)).toBeNull()
+    expect(forumStarter([{ path: '/b/1', bodies: [undefined, '@e5f6a7b8 6949500c hi'] }], 1)).toBeNull()
   })
 
   it("shows a topic's first post with no text, when it has none", () => {

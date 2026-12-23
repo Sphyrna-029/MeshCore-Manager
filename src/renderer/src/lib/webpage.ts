@@ -157,6 +157,24 @@ export function forumTitle(pages: { path: string; bodies: (string | undefined)[]
   return null
 }
 
+/** A topic's posts and when its latest came, from a page of the topics saved here. Null when none lists it. */
+export function forumTopicInfo(pages: { path: string; bodies: (string | undefined)[] }[], id: number): { posts: number; time: number } | null {
+  const listed = new RegExp(`^#${id} (\\d+) ([0-9a-f]{8}) `, 'm')
+  for (let i = pages.length - 1; i >= 0; i--) {
+    const { path, bodies } = pages[i]
+    if (path !== FORUM_PATH && !/^\/b\/p\d+$/.test(path)) continue
+    const m = listed.exec(bodies.filter((b) => b !== undefined).join('\n'))
+    if (m) return { posts: Number(m[1]), time: parseInt(m[2], 16) }
+  }
+  return null
+}
+
+/** Who started a topic (the start of their key), from its first page saved here, or null. */
+export function forumStarter(pages: { path: string; bodies: (string | undefined)[] }[], id: number): string | null {
+  const first = pages.findLast((p) => p.path === `${FORUM_PATH}/${id}` && p.bodies[0] !== undefined)
+  return first ? (/^# .*\n@([0-9a-f]{8}) [0-9a-f]{8}/.exec(first.bodies[0]!)?.[1] ?? null) : null
+}
+
 /** The latest post time on a forum page, or 0. */
 export function latestPostTime(source: string): number {
   let latest = 0

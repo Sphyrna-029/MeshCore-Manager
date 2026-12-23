@@ -95,7 +95,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   setting). When the room
   runs out of space, the topic that has been quiet longest goes, whole. Pages are packed full: a long post goes on
   into the next packet, a topic's title comes only on its first page, and the app draws the links back to the forum
-  and to earlier posts, so a page holds 2 full-length posts or 5 of 50 bytes. You can delete your own posts (your
+  and to earlier posts, so a page holds 2 full-length posts or 5 of 50 bytes. The list shows each topic's replies and
+  latest post; in a topic, the post that started it stands apart from the replies, and replies by whoever started it
+  are marked. You can delete your own posts (your
   topic's first post deletes the topic, while nobody else has replied); admins can delete any. Topics with posts you
   haven't seen are marked, from what this device has loaded, so it costs no airtime. Like pages, the forum only loads
   in direct range of the room. The mock radio's Web Room has a forum with one post of yours: log in with `hello` to
