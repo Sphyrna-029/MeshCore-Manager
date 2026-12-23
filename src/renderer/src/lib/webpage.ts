@@ -114,7 +114,8 @@ export const topicTextMax = (title: string) => Math.max(0, Math.min(FORUM_TEXT_M
 const POST_RE = /^POST (\/\S{0,63}) /
 /** The path a forum post was sent to, or null for any other text. */
 export function postedPath(text: string): string | null {
-  return POST_RE.exec(text)?.[1] ?? null
+  const path = POST_RE.exec(text)?.[1] ?? null
+  return path === '/m' ? null : path // mail, which the mail view shows
 }
 
 /** Deletes a post of a topic, by its time: the room lets its author or the room's admin. */
@@ -133,7 +134,8 @@ export function parsePostReply(text: string): PostReply | null {
   const done = /^~([+-]) (\/\S{0,63})$/.exec(text)
   if (done) return { kind: done[1] === '+' ? 'posted' : 'deleted', path: done[2] }
   const no = /^~! (\/\S{0,63}) (.+)$/s.exec(text)
-  return no ? { kind: 'refused', path: no[1], why: no[2] } : null
+  // "~! /m": mail to a room with no mailbox, which the mail view shows.
+  return no && no[1] !== '/m' ? { kind: 'refused', path: no[1], why: no[2] } : null
 }
 
 /**

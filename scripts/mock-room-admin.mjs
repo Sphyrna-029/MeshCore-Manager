@@ -15,7 +15,7 @@ export const MEMBERS_ONLY_PAGE = [`${THEME}# Members only\nLog in with the room 
  * `storedCount()` gives the number of pages admins added, for web.cfg. Users are `{ key: Buffer(32), role: 0 guest |
  * 1 read only | 2 member | 3 admin, blocked, listed, seen: unix seconds or 0 }`, in the order the room has them.
  */
-export function createRoomAdmin({ storedCount, maxPages }) {
+export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) {
   const cfg = { pages: true, forum: true, chat: true, chunks: 3, size: TEXT_MAX, tries: 3, gap: 300, rate: 5 }
   const passwords = { room: 'hello', admin: 'admin' }
   const users = []
@@ -145,7 +145,7 @@ export function createRoomAdmin({ storedCount, maxPages }) {
     if (cmd === 'web.cfg') {
       const who = (b) => (b ? 'anyone' : 'members')
       const used = 21 + storedCount()
-      return `pages=${who(cfg.pages)} forum=${who(cfg.forum)} chat=${who(cfg.chat)} chunks=${cfg.chunks} size=${cfg.size} tries=${cfg.tries} gap=${cfg.gap} rate=${cfg.rate} max_chunks=${MAX_CHUNKS} stored=${storedCount()}/${maxPages} flash=${used}/110`
+      return `pages=${who(cfg.pages)} forum=${who(cfg.forum)} chat=${who(cfg.chat)} chunks=${cfg.chunks} size=${cfg.size} tries=${cfg.tries} gap=${cfg.gap} rate=${cfg.rate} max_chunks=${MAX_CHUNKS} stored=${storedCount()}/${maxPages} mail=${mailCount()} flash=${used}/110`
     }
     if (cmd.startsWith('web.set ')) return webSet(cmd.slice(8))
     if (/^user\.list( -?\d+)?$/.test(cmd)) return userList(Number(cmd.slice(10) || 0))

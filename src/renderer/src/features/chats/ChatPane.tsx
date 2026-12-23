@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, Globe, MessageSquare, MoreHorizontal, Search, WifiOff, X } from 'lucide-react'
+import { ArrowDown, Ban, Bell, BellOff, BellRing, Bot, ChevronLeft, Globe, Mail, MessageSquare, MoreHorizontal, Search, WifiOff, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
@@ -38,10 +38,13 @@ import { useAutoReplies } from '@/store/autoReplies'
 import { blockId, type BlockedNode } from '@/lib/blocks'
 import { cn } from '@/lib/utils'
 import { collectPages, isPageTraffic, parseChunk } from '@/lib/webpage'
+import { collectMail, isMailTraffic, unreadMail } from '@/lib/mail'
+import { useMailSeen } from '@/store/mailSeen'
 import { setOffline, usePageTrails } from '@/store/pageTrails'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
+import { MailView } from './MailView'
 import { PageView } from './PageView'
 import { RoomLogin } from './RoomLogin'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
@@ -99,8 +102,24 @@ export function ChatPane({ convKey }: { convKey: string }) {
   // A room that serves web pages: its page requests and chunks belong to the page view, not the chat.
   const roomConv = group === 'room'
   const hasPages = useMemo(() => roomConv && messages.some((m) => m.direction === 'in' && parseChunk(m.text) !== null), [messages, roomConv])
-  const chat = useMemo(() => (roomConv ? visible.filter((m) => !isPageTraffic(m)) : visible), [visible, roomConv])
-  const showPage = roomConv && (conv?.roomView ?? (hasPages ? 'page' : 'chat')) === 'page'
+  // Its mailbox: mail it kept for us, and what we left. Offered once the room serves pages (a room without pages would
+  // post the request to its chat), or once it has given us mail.
+  const roomKey = roomConv ? info?.keyHex : undefined
+  const hasMail = useMemo(() => !!roomKey && messages.some((m) => isMailTraffic(m, roomKey)), [messages, roomKey])
+  const mailOk = roomConv && (hasPages || hasMail)
+  const chat = useMemo(
+    () => (roomConv ? visible.filter((m) => !isPageTraffic(m) && !(roomKey && isMailTraffic(m, roomKey))) : visible),
+    [visible, roomConv, roomKey],
+  )
+  const chosenView = conv?.roomView ?? (hasPages ? 'page' : 'chat')
+  const roomView = !roomConv ? 'chat' : chosenView === 'mail' && !mailOk ? 'chat' : chosenView
+  const showPage = roomView === 'page'
+  const showMail = roomView === 'mail'
+  const mailSeen = useMailSeen((s) => s.rooms[convKey] ?? 0)
+  const newMail = useMemo(
+    () => (roomKey && hasMail && !showMail ? unreadMail(collectMail(messages, roomKey, Math.floor(Date.now() / 1000)), mailSeen) : 0),
+    [messages, roomKey, hasMail, showMail, mailSeen],
+  )
   /** Pages with a whole copy saved here, which offline mode can show. */
   const savedPages = useMemo(
     () => (roomConv ? new Set(collectPages(messages).filter((p) => p.complete).map((p) => p.path)).size : 0),
@@ -191,10 +210,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
   // Back from the page view or the login form, the chat opens at its newest message.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (showPage || gated || !el) return
+    if (showPage || showMail || gated || !el) return
     el.scrollTop = el.scrollHeight
     atBottom.current = true
-  }, [showPage, gated])
+  }, [showPage, showMail, gated])
 
   const jump = () => {
     const el = scroller.current
@@ -232,7 +251,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             .join(' · ')
         : 'Not in your contacts'
 
-  async function setRoomView(view: 'page' | 'chat') {
+  async function setRoomView(view: 'page' | 'chat' | 'mail') {
     setSearch('')
     setSearchOpen(false)
     await touchConversation(deviceKey, convKey, () => ({ roomView: view }))
@@ -290,22 +309,34 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
         {isRoom && !gated && (
           <div className="flex shrink-0 rounded-md bg-muted p-0.5" role="group" aria-label="Room view">
-            {([['page', 'Page', Globe], ['chat', 'Chat', MessageSquare]] as const).map(([view, label, Icon]) => (
+            {(
+              [
+                ['page', 'Page', Globe],
+                ['chat', 'Chat', MessageSquare],
+                ...(mailOk ? ([['mail', 'Mail', Mail]] as const) : []),
+              ] as const
+            ).map(([view, label, Icon]) => (
               <Button
                 key={view}
                 size="sm"
                 variant="ghost"
-                aria-pressed={showPage === (view === 'page')}
-                className={cn('h-7 gap-1.5 px-2 text-xs', showPage === (view === 'page') && 'bg-background shadow-sm hover:bg-background')}
+                aria-pressed={roomView === view}
+                aria-label={view === 'mail' && newMail ? `Mail, ${newMail} new` : undefined}
+                className={cn('relative h-7 gap-1.5 px-2 text-xs', roomView === view && 'bg-background shadow-sm hover:bg-background')}
                 onClick={() => void setRoomView(view)}
               >
                 <Icon className="size-3.5" />
                 <span className="hidden sm:inline">{label}</span>
+                {view === 'mail' && newMail > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+                    {newMail}
+                  </span>
+                )}
               </Button>
             ))}
           </div>
         )}
-        {showPage || gated ? null : searchOpen ? (
+        {showPage || showMail || gated ? null : searchOpen ? (
           <div className="flex items-center gap-1">
             <Input
               autoFocus
@@ -408,6 +439,16 @@ export function ChatPane({ convKey }: { convKey: string }) {
             void setRoomView('page')
           }}
         />
+      ) : showMail && contact ? (
+        <div className="min-h-0 flex-1">
+          <MailView
+            convKey={convKey}
+            contact={contact}
+            messages={messages}
+            canSend={online && !!login && !blocked}
+            mayLeave={!!login && (login.isAdmin || ((login.aclPermissions ?? 0) & 3) >= 2)}
+          />
+        </div>
       ) : showPage && contact ? (
         <div className="min-h-0 flex-1">
           <PageView
@@ -464,7 +505,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
       )}
 
-      {!showPage && !gated && (
+      {!showPage && !showMail && !gated && (
         <Composer
           convKey={convKey}
           disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}

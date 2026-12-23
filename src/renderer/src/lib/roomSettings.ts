@@ -31,6 +31,8 @@ export interface RoomSettings extends RoomSettingValues {
   maxPages: number
   /** The room's file space in KB, on boards that say. */
   flash?: { used: number; total: number }
+  /** Messages waiting in the room's mailbox, on firmware that has one. */
+  mail?: number
 }
 
 export const ROOM_SETTINGS_COMMAND = 'web.cfg'
@@ -71,6 +73,7 @@ export function parseRoomSettings(reply: string): RoomSettings | null {
   const stored = pair('stored')
   if (!pages || !forum || !chat || maxChunks === null || !stored || Object.values(values).some((v) => v === null)) return null
   const flash = pair('flash')
+  const mail = num('mail')
   return {
     pages,
     forum,
@@ -80,6 +83,7 @@ export function parseRoomSettings(reply: string): RoomSettings | null {
     stored: Number(stored[1]),
     maxPages: Number(stored[2]),
     ...(flash && { flash: { used: Number(flash[1]), total: Number(flash[2]) } }),
+    ...(mail !== null && { mail }),
   }
 }
 

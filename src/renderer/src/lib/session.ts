@@ -22,6 +22,7 @@ import { isBlockedKey, isBlockedSender } from '@/store/blocks'
 import { notePathHash } from '@/store/pathHash'
 import { useAutoReplies } from '@/store/autoReplies'
 import { pickRule, renderReply, ReplyLimiter, type Incoming } from './autoReply'
+import { parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest } from './mail'
 import { deletedPath, parseChunk, parsePostReply, parseUnchanged, postedPath, requestedPath } from './webpage'
 
 // ---------------------------------------------------------------------------
@@ -489,6 +490,30 @@ async function onContactMessage(msg: ContactMessage) {
     await bumpConversation(convKey, contact!.name, `Page ${same.path} · unchanged`, false, false)
     return
   }
+  // Mail the room kept for us, sent as a plain message of its own (chat from anyone else comes with its author's key):
+  // an alert, like a direct message. Its answers and receipts show in the mail view, with no alert.
+  const fromRoom = isRoom && direction === 'in' && !msg.authorPrefix
+  const mail = fromRoom ? parseMailDelivery(msg.text) : null
+  if (mail) {
+    const from = findContactByPrefix(fromHex(mail.from))
+    const name = from ? displayName(toHex(from.publicKey), from.name) : mail.from.slice(0, 8)
+    await bumpConversation(convKey, contact!.name, `Mail from ${name}: ${mail.text}`, true, false)
+    notify(`${name}, via ${displayName(key, contact!.name)}`, mail.text, convKey, 'direct')
+    return
+  }
+  const answer = fromRoom ? parseMailAnswer(msg.text) : null
+  const receipt = fromRoom && !answer ? parseMailReceipt(msg.text) : null
+  if (answer || receipt) {
+    const toKey = answer ? answer.to : receipt!.to
+    const to = toKey ? findContactByPrefix(fromHex(toKey)) : undefined
+    const toName = to ? displayName(toHex(to.publicKey), to.name) : (toKey?.slice(0, 8) ?? 'them')
+    let preview: string
+    if (receipt) preview = `Mail · delivered to ${toName}`
+    else if (answer!.kind === 'taken') preview = `Mail · waiting for ${toName}`
+    else preview = `Mail · not left: ${answer!.why === 'NO_MAILBOX' ? 'this room has no mailbox' : answer!.why}`
+    await bumpConversation(convKey, contact!.name, preview, false, false)
+    return
+  }
   // The room's answer to a forum post or deletion: shown in the forum, with no alert.
   const posted = isRoom && direction === 'in' ? parsePostReply(msg.text) : null
   if (posted) {
@@ -745,7 +770,17 @@ async function sendDirect(keyHex: string, text: string, replyTo?: ReplyRef) {
   const asked = isRoom ? requestedPath(text) : null
   const posting = isRoom && !asked ? postedPath(text) : null
   const deleting = isRoom && !asked && !posting ? deletedPath(text) : null
-  const preview = asked ? `You: GET ${asked}` : posting ? `You: posted on ${posting}` : deleting ? `You: deleted a post on ${deleting}` : `You: ${text}`
+  const mailing = isRoom ? parseMailRequest(text) : null
+  const mailTo = mailing && findContactByPrefix(fromHex(mailing.to))
+  const preview = asked
+    ? `You: GET ${asked}`
+    : posting
+      ? `You: posted on ${posting}`
+      : deleting
+        ? `You: deleted a post on ${deleting}`
+        : mailing
+          ? `You: mail to ${mailTo ? displayName(toHex(mailTo.publicKey), mailTo.name) : mailing.to.slice(0, 8)}`
+          : `You: ${text}`
   await bumpConversation(convKey, contact.name, preview, false, false)
   if (id !== null) void deliverDirect(id, contact, text, ts)
 }

@@ -36,6 +36,8 @@ describe('room settings', () => {
   })
 
   it('reads web.cfg from a board that has no flash figure', () => {
+    expect(parseRoomSettings(CFG.replace(' flash=', ' mail=3 flash='))?.mail).toBe(3)
+    expect(parseRoomSettings(CFG)?.mail).toBeUndefined()
     const s = parseRoomSettings(CFG.replace(' flash=61/110', ''))
     expect(s?.flash).toBeUndefined()
     expect(s?.chunks).toBe(3)

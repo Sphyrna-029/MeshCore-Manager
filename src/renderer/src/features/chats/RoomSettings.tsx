@@ -243,8 +243,12 @@ export function RoomSettings({ contact, onClose }: { contact: Contact; onClose: 
                 </p>
               </Section>
 
-              <Section title="Forum">
-                <Row label="Posts an hour" htmlFor="room-rate" hint={`For each member, up to ${RATE_MAX}. 0 for no limit. Admins have none.`}>
+              <Section title={saved.mail === undefined ? 'Forum' : 'Forum and mail'}>
+                <Row
+                  label={saved.mail === undefined ? 'Posts an hour' : 'Posts and mail an hour'}
+                  htmlFor="room-rate"
+                  hint={`For each member, up to ${RATE_MAX}. 0 for no limit. Admins have none.`}
+                >
                   <Input
                     id="room-rate"
                     type="number"
@@ -256,6 +260,12 @@ export function RoomSettings({ contact, onClose }: { contact: Contact; onClose: 
                     onChange={(e) => set('rate', e.target.value === '' ? NaN : Number(e.target.value))}
                   />
                 </Row>
+                {saved.mail !== undefined && (
+                  <p className="text-xs text-muted-foreground">
+                    {saved.mail === 0 ? 'No mail' : saved.mail === 1 ? '1 message' : `${saved.mail} messages`} waiting in the mailbox. The room keeps
+                    each until its person logs in, for 7 days at most. You can see how many, not what they say.
+                  </p>
+                )}
               </Section>
             </>
           )}

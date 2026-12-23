@@ -14,6 +14,7 @@ import net from 'node:net'
 import crypto from 'node:crypto'
 import { createRegionNode } from './region-firmware.mjs'
 import { createForum } from './mock-forum.mjs'
+import { createMailbox } from './mock-mailbox.mjs'
 import { createRoomAdmin, MEMBERS_ONLY_PAGE } from './mock-room-admin.mjs'
 
 const PORT = Number(process.argv[2] ?? 5000)
@@ -290,7 +291,20 @@ const pageBytes = (chunks) => chunks.reduce((sum, c) => sum + Buffer.byteLength(
 
 // The Web Room's settings and users. On its list to start with: Alice (a member) and Bob (read only), someone blocked,
 // and two people logged in now who aren't on it: one with the room password, one as a guest.
-const roomAdmin = createRoomAdmin({ storedCount: () => webSlots.filter(Boolean).length, maxPages: WEB_MAX_PAGES })
+const roomAdmin = createRoomAdmin({ storedCount: () => webSlots.filter(Boolean).length, maxPages: WEB_MAX_PAGES, mailCount: () => mailbox.count() })
+// The Web Room's mailbox, with a message from Alice waiting for you: the room gives it to you when you log in.
+const mailbox = createMailbox()
+{
+  const hex16 = (k) => k.subarray(0, 8).toString('hex')
+  const alice = contacts.find((c) => c.name === 'Alice').publicKey
+  mailbox.leave(
+    `POST /m ${hex16(self.publicKey)} Are you coming to range day on Sunday? I can bring my spare antenna for you to try.`,
+    alice.toString('hex'),
+    2,
+    Math.floor(Date.now() / 1000 - 2 * 3600),
+    '',
+  )
+}
 {
   const keyOf = (name) => contacts.find((c) => c.name === name).publicKey
   const made = (hex, seed) => Buffer.concat([Buffer.from(hex, 'hex'), keyFor(seed, 0).subarray(hex.length / 2)])
@@ -424,7 +438,10 @@ function cliReply(cmd, node) {
   if (node?.name === 'Web Room') {
     const room = node.publicKey.toString('hex')
     if (!logins.get(room)) return ''
-    const reply = roomAdmin.command(cmd) ?? (cmd.startsWith('web.') ? webCommand(cmd) : /^forum(\.|$)/.test(cmd) ? forumCommand(cmd) : cliReply(cmd))
+    const reply =
+      roomAdmin.command(cmd) ??
+      mailbox.command(cmd) ??
+      (cmd.startsWith('web.') ? webCommand(cmd) : /^forum(\.|$)/.test(cmd) ? forumCommand(cmd) : cliReply(cmd))
     // Taken off the list, or a password changed: logged out, as the firmware no longer knows us.
     if (!roomAdmin.has(self.publicKey)) {
       logins.delete(room)
@@ -529,6 +546,32 @@ const server = net.createServer((sock) => {
     later(1200, () => queueDm(room, reply, 0, [[]]))
     return true
   }
+  // "POST /m <to> <text>": answered "~m+ <to> <time>" or "~m! <to> <why>", as the firmware. Someone the mock knows logs in
+  // to the room 20 s later and gets it, which leaves you a receipt.
+  const leaveMail = (room, text) => {
+    if (!text.startsWith('POST /m ')) return false
+    const key = room.publicKey.toString('hex')
+    if (!logins.has(key)) return true // not logged in: the firmware doesn't know us
+    const reply = mailbox.leave(text, self.publicKey.toString('hex'), roles.get(key) ?? 0, now(), key)
+    later(1200, () => queueDm(room, reply, 0, [[]]))
+    const to = /^~m\+ ([0-9a-f]{16}) /.exec(reply)?.[1]
+    if (to && contacts.some((c) => c.publicKey.subarray(0, 8).toString('hex') === to)) {
+      later(20000, () => {
+        for (let r = mailbox.next(to); r; r = mailbox.next(to)) mailbox.delivered(r, now())
+      })
+    }
+    return true
+  }
+  // While you're logged in to the Web Room, it gives you what waits for you, one message at a time, as the firmware.
+  const deliverMail = () => {
+    const room = contacts.find((c) => c.name === 'Web Room')
+    if (!room || !logins.has(room.publicKey.toString('hex'))) return
+    mailbox.expire(now())
+    const r = mailbox.next(self.publicKey.toString('hex'))
+    if (!r) return
+    queueDm(room, mailbox.message(r), 0, [[]], 0, r.time)
+    mailbox.delivered(r, now())
+  }
   const queueChannel = (idx, sender, text, copies = [[0x3a]], heardAgo = 0) => {
     const ts = now() - heardAgo
     const packets = copies.map((hops) => groupPacket(channels[idx].secret, ts, sender, text, hops))
@@ -548,6 +591,7 @@ const server = net.createServer((sock) => {
 
   // Background traffic once the app has started a session.
   const startTraffic = () => {
+    every(4000, deliverMail)
     every(5000, () => {
       noise = Math.max(-120, Math.min(-100, noise + (Math.random() - 0.5) * 3))
       const live = contacts.filter((x) => !x.stale)
@@ -758,7 +802,7 @@ const server = net.createServer((sock) => {
           const reply = fresh ? cliReply(text, c) : ''
           if (reply) later(1500, () => queueDm(c, reply, 1))
         } else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
-        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0 && !postToForum(c, text)) servePage(c, text)
+        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0 && !leaveMail(c, text) && !postToForum(c, text)) servePage(c, text)
         return
       }
       case Cmd.SendChannelTxtMsg: {

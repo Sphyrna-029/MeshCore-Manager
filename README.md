@@ -102,6 +102,15 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   haven't seen are marked, from what this device has loaded, so it costs no airtime. Like pages, the forum only loads
   in direct range of the room. The mock radio's Web Room has a forum with one post of yours: log in with `hello` to
   post, or `admin` to delete any post.
+- **Mail**: a web room keeps messages for people who aren't around. In the room's **Mail** tab, leave a message for
+  someone from your contacts, or by their key, up to 120 bytes. The room gives it to them alone the next time they log
+  in, from anywhere they can log in from, and tells you when it has: each message you left shows whether it's waiting,
+  delivered, or why the room didn't take it. Messages for you arrive like direct messages, with an alert, and a reply
+  goes back the same way. The room keeps a message 7 days at most and 8 waiting from each person; it counts toward the
+  posts an hour limit, and guests and read-only logins can't leave any. Mail comes as the room's own messages, which
+  nobody else can fake. The tab shows once the room has served a page, as a room without the firmware would post a
+  message to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has
+  a message from Alice for you, and has whoever you write to that it knows log in 20 s later.
 - **Room settings**: logged in as a web room's admin, the gear next to **Edit** opens its settings, over console
   commands like the editor, so they work from anywhere on the mesh.
   - **Who can read**: the pages, the forum and the chat can each be open to anyone or kept for members. Members
@@ -115,7 +124,7 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   - **Pages**: packets per page (1 to 6), packet size (80 to 155 bytes), tries per packet and the gap between
     packets. The editor and the Templates upload follow the room's sizes; pages already on the room keep theirs.
     Forum pages are built by the room and always use 3 full packets.
-  - **Forum**: posts an hour for each member, or no limit.
+  - **Forum and mail**: posts and mail an hour for each member, or no limit, and how much mail is waiting.
 
   These need the room server firmware with settings; on older firmware the page says so. The mock radio's Web Room
   has them, with a few users on its list to start with.

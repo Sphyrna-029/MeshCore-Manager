@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import { collectMail, isMailTraffic, mailRequest, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, unreadMail } from './mail'
+import { isPageTraffic, parsePostReply, postedPath } from './webpage'
+
+const ROOM = 'cc'.repeat(32)
+const BOB = 'bb'.repeat(8)
+const ALICE = 'aa'.repeat(8)
+type M = { direction: 'in' | 'out'; text: string; senderKey?: string; senderTimestamp: number; receivedAt: number; status?: string }
+const out = (text: string, ts: number, status = 'delivered'): M => ({ direction: 'out', text, senderTimestamp: ts, receivedAt: ts * 1000, status })
+const room = (text: string, ts: number, got = ts * 1000): M => ({ direction: 'in', text, senderKey: ROOM, senderTimestamp: ts, receivedAt: got })
+
+describe('mail messages', () => {
+  it('leaves a message on one line, for the first 16 hex digits of a key', () => {
+    expect(mailRequest('BB'.repeat(32), ' see you\n at  the hill ')).toBe(`POST /m ${BOB} see you at the hill`)
+    expect(parseMailRequest(`POST /m ${BOB} hi`)).toEqual({ to: BOB, text: 'hi' })
+    expect(parseMailRequest('POST /b/1 hi')).toBeNull()
+  })
+  it("reads the room's answers, deliveries and receipts", () => {
+    expect(parseMailAnswer(`~m+ ${BOB} 000003e8`)).toEqual({ kind: 'taken', to: BOB, time: 1000 })
+    expect(parseMailAnswer(`~m! ${BOB} that's your own key`)).toEqual({ kind: 'refused', to: BOB, why: "that's your own key" })
+    expect(parseMailAnswer('~m! - use POST /m <key> <text>')).toEqual({ kind: 'refused', to: null, why: 'use POST /m <key> <text>' })
+    expect(parseMailAnswer('~! /m post to /b for a new topic, or to /b/<id> to reply')).toEqual({ kind: 'refused', to: null, why: 'NO_MAILBOX' })
+    expect(parseMailDelivery(`~m ${ALICE} Coming Sunday?`)).toEqual({ from: ALICE, text: 'Coming Sunday?' })
+    expect(parseMailReceipt(`~m> ${BOB} 000003e8`)).toEqual({ to: BOB, time: 1000 })
+  })
+  it('keeps mail out of the chat and the forum, and trusts only the room for it', () => {
+    expect(isMailTraffic(out(mailRequest(BOB, 'hi'), 1), ROOM)).toBe(true)
+    expect(isMailTraffic(room(`~m ${ALICE} hi`, 1), ROOM)).toBe(true)
+    // Chat from someone else that looks like mail: a forwarded post carries its author's key prefix.
+    expect(isMailTraffic({ ...room(`~m ${ALICE} hi`, 1), senderKey: ALICE.slice(0, 8) }, ROOM)).toBe(false)
+    expect(isPageTraffic(out(mailRequest(BOB, 'hi'), 1))).toBe(false)
+    expect(postedPath(mailRequest(BOB, 'hi'))).toBeNull()
+    expect(parsePostReply('~! /m post to /b for a new topic')).toBeNull()
+    expect(parsePostReply('~! /b/1 too long')).not.toBeNull()
+  })
+})
+
+describe('collectMail', () => {
+  it('follows a message from sending to delivered', () => {
+    const now = 5000
+    const sending = collectMail([out(mailRequest(BOB, 'hi'), 1000, 'sending')], ROOM, now)
+    expect(sending).toMatchObject([{ kind: 'out', to: BOB, text: 'hi', status: { kind: 'sending' } }])
+    const heard = collectMail([out(mailRequest(BOB, 'hi'), 1000)], ROOM, now)
+    expect(heard[0]).toMatchObject({ status: { kind: 'unknown' } })
+    const taken = [out(mailRequest(BOB, 'hi'), 1000), room(`~m+ ${BOB} 000003e9`, 1001)]
+    expect(collectMail(taken, ROOM, now)[0]).toMatchObject({ status: { kind: 'waiting', time: 0x3e9 } })
+    const done = [...taken, room(`~m> ${BOB} 000003e9`, 3000)]
+    expect(collectMail(done, ROOM, now)[0]).toMatchObject({ status: { kind: 'delivered', at: 3000_000 } })
+    // A week on with no receipt: the room let it go.
+    expect(collectMail(taken, ROOM, 0x3e9 + MAIL_MAX_AGE_SECS + 1)[0]).toMatchObject({ status: { kind: 'expired' } })
+  })
+  it('matches answers to messages in order, per person', () => {
+    const msgs = [
+      out(mailRequest(BOB, 'one'), 1000),
+      out(mailRequest(ALICE, 'two'), 1001),
+      room(`~m! ${ALICE} you have 8 messages waiting already`, 1002),
+      room(`~m+ ${BOB} 000003ea`, 1003),
+      out(mailRequest(BOB, 'three'), 1004, 'failed'),
+    ]
+    const items = collectMail(msgs, ROOM, 2000)
+    expect(items.map((i) => (i.kind === 'out' ? [i.text, i.status.kind] : null))).toEqual([
+      ['three', 'failed'],
+      ['two', 'refused'],
+      ['one', 'waiting'],
+    ])
+  })
+  it('says when a room has no mailbox', () => {
+    const items = collectMail([out(mailRequest(BOB, 'hi'), 1000), room('~! /m post to /b for a new topic, or to /b/<id> to reply', 1001)], ROOM, 2000)
+    expect(items[0]).toMatchObject({ status: { kind: 'refused', why: 'NO_MAILBOX' } })
+  })
+  it('lists messages for you once, newest first, and counts the ones that came since', () => {
+    const msgs = [room(`~m ${ALICE} older`, 100, 5_000), room(`~m ${ALICE} newer`, 200, 9_000), room(`~m ${ALICE} newer`, 200, 9_500)]
+    const items = collectMail(msgs, ROOM, 1000)
+    expect(items.map((i) => i.text)).toEqual(['newer', 'older'])
+    expect(unreadMail(items, 6_000)).toBe(1)
+    // Mail from a post someone forwarded is not mail.
+    expect(collectMail([{ ...room(`~m ${ALICE} fake`, 300), senderKey: 'aaaaaaaa' }], ROOM, 1000)).toEqual([])
+  })
+})
