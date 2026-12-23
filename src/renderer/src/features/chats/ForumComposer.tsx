@@ -43,16 +43,17 @@ export function ForumComposer({ convKey, place, canSend, messages, onPosted }: P
   // The room's answer, or its radio not confirming the message.
   useEffect(() => {
     if (!pending) return
-    const answer = messages.findLast((m) => m.direction === 'in' && m.receivedAt >= pending.at && parsePostReply(m.text))
+    // A deletion's answer ("deleted") isn't ours; a refusal is, while a post is on its way.
+    const answer = messages.findLast((m) => m.direction === 'in' && m.receivedAt >= pending.at && parsePostReply(m.text)?.kind !== 'deleted' && parsePostReply(m.text))
     const reply = answer && parsePostReply(answer.text)
     if (reply) {
       setPending(null)
-      if (reply.ok) {
+      if (reply.kind === 'posted') {
         setTitle('')
         setText('')
         setOpened(false)
         onPosted(reply.path)
-      } else {
+      } else if (reply.kind === 'refused') {
         toast.error("The room didn't take the post", { description: reply.why.charAt(0).toUpperCase() + reply.why.slice(1) })
       }
       return

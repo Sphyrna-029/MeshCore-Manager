@@ -39,6 +39,8 @@ export function PageDocument({
   saved,
   faded,
   onDeletePost,
+  deleteAny,
+  unread,
   before,
   children,
 }: {
@@ -48,8 +50,11 @@ export function PageDocument({
   /** Offline: only links to pages saved here can be followed. */
   saved?: (path: string) => boolean
   faded?: boolean
-  /** A forum topic shown to the room's admin: each post can be deleted, by its time. */
+  /** A forum topic: posts can be deleted, by their time. Your own, or all of them with deleteAny (the room's admin). */
   onDeletePost?: (time: number) => void
+  deleteAny?: boolean
+  /** A forum's topics: whether a topic, last active at that time, has posts not seen here. */
+  unread?: (topic: number, last: number) => boolean
   /** Shown above the page. */
   before?: ReactNode
   children?: ReactNode
@@ -60,7 +65,7 @@ export function PageDocument({
     <div className={cn('min-h-0 flex-1 overflow-y-auto', theme?.colors && 'bg-background text-foreground')} style={themeVars(theme)}>
       <article className={cn('mx-auto max-w-2xl px-5 py-5 text-[15px] break-words transition-opacity', theme?.font && FONT[theme.font], theme?.colors && ACCENTED, faded && 'opacity-50')}>
         {before}
-        {render(tree, { follow, canSend, saved, onDeletePost, top: true })}
+        {render(tree, { follow, canSend, saved, onDeletePost, deleteAny, unread, top: true })}
         {children}
       </article>
     </div>
@@ -98,6 +103,8 @@ interface Ctx {
   canSend: boolean
   saved?: (path: string) => boolean
   onDeletePost?: (time: number) => void
+  deleteAny?: boolean
+  unread?: (topic: number, last: number) => boolean
   /** Children of the page itself: links there are shown as rows, like gemtext link lines. */
   top: boolean
 }
@@ -166,7 +173,7 @@ function ForumPost({ post, ctx, children }: { post: NonNullable<PageElement['pos
         <span className="shrink-0 text-xs text-muted-foreground" title={new Date(ms).toLocaleString()}>
           {relativeTime(ms)}
         </span>
-        {ctx.onDeletePost && (
+        {ctx.onDeletePost && (ctx.deleteAny || author.mine) && (
           <button
             type="button"
             className="ml-auto self-center rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"
@@ -184,13 +191,13 @@ function ForumPost({ post, ctx, children }: { post: NonNullable<PageElement['pos
 }
 
 /** A post's author: a contact's name, ours, or the start of their key. */
-function useAuthor(prefix: string): { name: string; known: boolean } {
+function useAuthor(prefix: string): { name: string; known: boolean; mine: boolean } {
   const self = useMesh((s) => s.selfInfo)
   const contacts = useMesh((s) => s.contacts)
   return useMemo(() => {
-    if (self && toHex(self.publicKey).startsWith(prefix)) return { name: self.name ? `${self.name} (you)` : 'You', known: true }
+    if (self && toHex(self.publicKey).startsWith(prefix)) return { name: self.name ? `${self.name} (you)` : 'You', known: true, mine: true }
     const key = Object.keys(contacts).find((k) => k.startsWith(prefix))
-    return key ? { name: displayName(key, contacts[key].name), known: true } : { name: prefix, known: false }
+    return key ? { name: displayName(key, contacts[key].name), known: true, mine: false } : { name: prefix, known: false, mine: false }
   }, [self, contacts, prefix])
 }
 
@@ -199,6 +206,7 @@ function ForumTopic({ node, ctx }: { node: PageElement; ctx: Ctx }) {
   const { id, posts, time } = node.topic!
   const path = `${FORUM_PATH}/${id}`
   const disabled = !(ctx.saved ? ctx.saved(path) : ctx.canSend)
+  const unread = ctx.unread?.(id, time) ?? false
   return (
     <button
       type="button"
@@ -207,13 +215,15 @@ function ForumTopic({ node, ctx }: { node: PageElement; ctx: Ctx }) {
       title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : path}
       className="my-1.5 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent disabled:opacity-60"
     >
-      <MessagesSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <MessagesSquare className={cn('size-4 shrink-0', unread ? 'text-primary' : 'text-muted-foreground')} aria-hidden />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{render(node.children, { ...ctx, top: false })}</span>
+        <span className={cn('block truncate', unread ? 'font-semibold' : 'font-medium')}>{render(node.children, { ...ctx, top: false })}</span>
         <span className="block truncate text-xs text-muted-foreground">
           {posts} {posts === 1 ? 'post' : 'posts'} · {relativeTime(time * 1000)}
+          {unread && <span className="font-medium text-primary"> · new posts</span>}
         </span>
       </span>
+      {unread && <span className="size-2 shrink-0 rounded-full bg-primary" aria-label="New posts" />}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </button>
   )

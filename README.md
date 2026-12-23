@@ -92,9 +92,13 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   topic from the list. The room builds these pages itself, so they cost nothing until someone opens them, and a post
   is one packet to the room: a title up to 40 bytes and text up to 120. Posts carry the poster's key, so names can't
   be faked. Read-only guests can read but not post, and anyone but an admin can post 5 times an hour. When the room
-  runs out of space, the topic that has been quiet longest goes, whole. Admins can delete a post, or a whole topic by
-  deleting its first post. Like pages, the forum only loads in direct range of the room. The mock radio's Web Room has
-  a forum: log in with `hello` to post, or `admin` to delete.
+  runs out of space, the topic that has been quiet longest goes, whole. Pages are packed full: a long post goes on
+  into the next packet, a topic's title comes only on its first page, and the app draws the links back to the forum
+  and to earlier posts, so a page holds 2 full-length posts or 5 of 50 bytes. You can delete your own posts (your
+  topic's first post deletes the topic, while nobody else has replied); admins can delete any. Topics with posts you
+  haven't seen are marked, from what this device has loaded, so it costs no airtime. Like pages, the forum only loads
+  in direct range of the room. The mock radio's Web Room has a forum with one post of yours: log in with `hello` to
+  post, or `admin` to delete any post.
 - **Map**: nodes on OpenFreeMap tiles; right-click to set your location.
 - **Routes on the map**: a contact's stored path, a trace with the SNR of every leg, or the route a message came by.
   Messages received while the app is connected keep every copy heard, so you can compare the routes a flood took,

@@ -64,7 +64,7 @@ export function parseChunk(text: string): PageChunk | null {
 export function isPageTraffic(m: { direction: 'in' | 'out'; text: string }): boolean {
   return m.direction === 'in'
     ? parseChunk(m.text) !== null || parseUnchanged(m.text) !== null || parsePostReply(m.text) !== null
-    : requestedPath(m.text) !== null || postedPath(m.text) !== null
+    : requestedPath(m.text) !== null || postedPath(m.text) !== null || deletedPath(m.text) !== null
 }
 
 // ---------------------------------------------------------------------------
@@ -117,19 +117,65 @@ export function postedPath(text: string): string | null {
   return POST_RE.exec(text)?.[1] ?? null
 }
 
-/** The room's answer to a forum post: the page it is on, or why the room didn't take it. */
-export type PostReply = { ok: true; path: string } | { ok: false; path: string; why: string }
+/** Deletes a post of a topic, by its time: the room lets its author or the room's admin. */
+export const deleteRequest = (topic: number, time: number) => `DEL ${FORUM_PATH}/${topic} ${(time >>> 0).toString(16).padStart(8, '0')}`
+const DEL_RE = /^DEL (\/\S{0,63}) [0-9a-f]{1,8}$/
+/** The topic a post was deleted from, or null for any other text. */
+export function deletedPath(text: string): string | null {
+  return DEL_RE.exec(text)?.[1] ?? null
+}
+
+/** The room's answer to a forum post or deletion: the page the post is on, the page to show after a deletion (the
+ * topics when the topic went with it), or why the room didn't do it. */
+export type PostReply = { kind: 'posted'; path: string } | { kind: 'deleted'; path: string } | { kind: 'refused'; path: string; why: string }
 
 export function parsePostReply(text: string): PostReply | null {
-  const ok = /^~\+ (\/\S{0,63})$/.exec(text)
-  if (ok) return { ok: true, path: ok[1] }
+  const done = /^~([+-]) (\/\S{0,63})$/.exec(text)
+  if (done) return { kind: done[1] === '+' ? 'posted' : 'deleted', path: done[2] }
   const no = /^~! (\/\S{0,63}) (.+)$/s.exec(text)
-  return no ? { ok: false, path: no[1], why: no[2] } : null
+  return no ? { kind: 'refused', path: no[1], why: no[2] } : null
+}
+
+/**
+ * A topic's title, from pages saved here: its first page, or a page of the topics. The room puts it only on a topic's
+ * first page, to save bytes. Null when no saved page has it.
+ */
+export function forumTitle(pages: { path: string; bodies: (string | undefined)[] }[], id: number): string | null {
+  const own = new RegExp(`^# (.+)$`, 'm')
+  const listed = new RegExp(`^#${id} \\d+ [0-9a-f]{8} (.+)$`, 'm')
+  for (let i = pages.length - 1; i >= 0; i--) {
+    const { path, bodies } = pages[i]
+    const text = bodies.filter((b) => b !== undefined).join('\n')
+    if (path === `${FORUM_PATH}/${id}`) {
+      const m = own.exec(text.split('\n')[0] ?? '')
+      if (m && bodies[0] !== undefined) return m[1]
+    } else if (path === FORUM_PATH || /^\/b\/p\d+$/.test(path)) {
+      const m = listed.exec(text)
+      if (m) return m[1]
+    }
+  }
+  return null
+}
+
+/** The latest post time on a forum page, or 0. */
+export function latestPostTime(source: string): number {
+  let latest = 0
+  for (const m of source.matchAll(/^@[0-9a-f]{8} ([0-9a-f]{8})/gm)) latest = Math.max(latest, parseInt(m[1], 16))
+  return latest
+}
+
+/** The labels of the room's forum links, which it sends without one to save bytes. */
+function forumLinkLabel(href: string): string | null {
+  const place = forumPlace(href)
+  if (!place) return null
+  if (place.kind === 'topic') return place.page > 1 ? 'Next page' : 'Open the topic'
+  return place.page > 1 ? 'Older topics' : 'Forum'
 }
 
 /** A forum page's `#<id> <posts> <time> <title>` line: a topic in the list. */
 const TOPIC_LINE = /^#(\d{1,4}) (\d{1,5}) ([0-9a-f]{8}) (.+)$/
-/** A forum page's `@<key> <time> <text>` line: a post, by the author whose public key starts with key. */
+/** A forum page's `@<key> <time> <text>` line: a post, by the author whose public key starts with key. A post cut at
+ * the end of a chunk goes on in the next, on a line starting `+`. */
 const POST_LINE = /^@([0-9a-f]{8}) ([0-9a-f]{8})(?: (.*))?$/
 
 export interface MessageLike {
@@ -339,7 +385,15 @@ export function parseGemtext(source: string): PageNode[] {
     if (table) out.push(tableNode(table))
     table = null
   }
+  /** The post on the line before, with its text so far: a `+` line goes on with it. */
+  let post: { node: PageElement; text: string } | null = null
   for (const line of source.split('\n')) {
+    if (post && line.startsWith('+')) {
+      post.text += line.slice(1)
+      post.node.children = parseInline(post.text)
+      continue
+    }
+    post = null
     if (line.startsWith('```')) {
       endTable()
       if (pre) {
@@ -376,9 +430,11 @@ export function parseGemtext(source: string): PageNode[] {
       out.push({ tag: 'topic', topic: { id: Number(topic[1]), posts: Number(topic[2]), time: parseInt(topic[3], 16) }, children: parseInline(topic[4], false) })
       continue
     }
-    const post = POST_LINE.exec(line)
-    if (post) {
-      out.push({ tag: 'post', post: { key: post[1], time: parseInt(post[2], 16) }, children: parseInline(post[3] ?? '') })
+    const postLine = POST_LINE.exec(line)
+    if (postLine) {
+      const node: PageElement = { tag: 'post', post: { key: postLine[1], time: parseInt(postLine[2], 16) }, children: parseInline(postLine[3] ?? '') }
+      out.push(node)
+      post = { node, text: postLine[3] ?? '' }
       continue
     }
     const heading = /^(#{1,4})\s+(.*)$/.exec(line)
@@ -502,7 +558,7 @@ function closingMark(text: string, mark: string, from: number): number {
 
 /** A `=> href label` line. Its label may have inline marks; with no label, the link shows its address as it is. */
 function linkNode(href: string, label: string): PageElement {
-  const children = label ? parseInline(label, false) : [href]
+  const children = label ? parseInline(label, false) : [forumLinkLabel(href.trim()) ?? href]
   return linkTarget(href) ? { tag: 'a', href: href.trim(), children } : { tag: 'span', children }
 }
 

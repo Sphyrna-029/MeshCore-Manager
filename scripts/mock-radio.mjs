@@ -357,16 +357,19 @@ function webCommand(cmd) {
   return 'Err - web commands: web.put, web.get, web.list, web.rm, web.reset'
 }
 
-// The Web Room's forum, as the firmware's: posts by people in the contacts (and one who isn't), from the last few days.
+// The Web Room's forum, as the firmware's: posts by people in the contacts (and one who isn't), and one of yours, from
+// the last few days.
 const forum = createForum()
 {
-  const by = (name) => (contacts.find((c) => c.name === name)?.publicKey ?? Buffer.from('c0ffee11', 'hex')).subarray(0, 4).toString('hex')
+  const by = (name) =>
+    (name === 'You' ? self.publicKey : (contacts.find((c) => c.name === name)?.publicKey ?? Buffer.from('c0ffee11', 'hex'))).subarray(0, 4).toString('hex')
   const ago = (h) => Math.floor(Date.now() / 1000 - h * 3600)
   const seed = [
     [0, 'Bob', 70, 'Ridge repeater solar upgrade\nSwapped the 6 W panel for a 20 W one on Saturday. It held 4.1 V through two cloudy days.'],
     [1, 'Alice', 69, 'Nice! I hear it from the harbour now, SNR about 5.'],
     [1, 'Old Hiker', 66, 'Heard it from the summit track too, faint but clean.'],
     [1, 'Bob', 50, 'Next up is a better antenna. Anyone have a spare 5 dBi collinear?'],
+    [1, 'You', 48, 'I have a 5.8 dBi one in a drawer. Yours if you want it, just bring a coax jumper to swap.'],
     [0, 'Alice', 30, 'Range day, Sunday 10am?\nMeet at the library car park. Bring a charged radio, a pen and something to write on.'],
     [2, 'Bob', 29, "I'll bring the car with the roof antenna."],
     [2, 'Unknown', 26, 'Count me in. First time, so go easy on me :)'],
@@ -473,19 +476,29 @@ const server = net.createServer((sock) => {
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
   }
   // "POST /b <title>\n<text>" or "POST /b/<id> <text>": a forum post, answered "~+ <path>" (the page it is on) or
-  // "~! <path> <why>", as the firmware. The room ACKs it first, as any message.
+  // "~! <path> <why>", as the firmware. "DEL /b/<id> <time>": a post deleted, answered "~- /b/<id>" ("~- /b" when its
+  // topic went with it) or "~! <path> <why>". The room ACKs it first, as any message.
   const postToForum = (room, text) => {
-    const m = /^POST (\/\S{0,24}) ?([\s\S]*)$/.exec(text)
+    const del = /^DEL (\/\S{0,24}) ?(.*)$/.exec(text)
+    const m = del ?? /^POST (\/\S{0,24}) ?([\s\S]*)$/.exec(text)
     if (!m) return false
     const key = room.publicKey.toString('hex')
     if (!logins.has(key)) return true // not logged in: the firmware doesn't know us
     const [, path, body] = m
     const at = forum.parsePath(path)
+    const me = self.publicKey.subarray(0, 4).toString('hex')
     let reply
-    if (!at || at.topic < 0) reply = `~! ${path} post to /b for a new topic, or to /b/<id> to reply`
+    if (del) {
+      if (!at || at.topic < 1 || at.page !== 1 || !/^[0-9a-f]{1,8}$/i.test(body)) reply = `~! ${path} use DEL /b/<id> <post time in hex>`
+      else if (!roles.get(key)) reply = `~! ${path} this login is read only: log in with the password to delete`
+      else {
+        const r = forum.removeBy(at.topic, parseInt(body, 16), me, roles.get(key) === 3)
+        reply = r.why ? `~! ${path} ${r.why}` : `~- ${r.gone ? '/b' : path}`
+      }
+    } else if (!at || at.topic < 0) reply = `~! ${path} post to /b for a new topic, or to /b/<id> to reply`
     else if (!roles.get(key)) reply = `~! ${path} this login is read only: log in with the password to post`
     else {
-      const r = forum.post(at.topic, self.publicKey.subarray(0, 4).toString('hex'), now(), body)
+      const r = forum.post(at.topic, me, now(), body)
       reply = r.id ? `~+ ${forum.lastPagePath(r.id)}` : `~! ${path} ${r.why}`
     }
     later(1200, () => queueDm(room, reply, 0, [[]]))

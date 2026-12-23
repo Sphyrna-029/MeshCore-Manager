@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronUp, Globe, Pencil, RotateCw } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronLeft, ChevronUp, Globe, Pencil, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -18,13 +18,26 @@ import { toHex } from '@/lib/meshcore/bytes'
 import { OUT_PATH_UNKNOWN } from '@/lib/meshcore/constants'
 import { hopLabel } from '@/lib/meshcore/path'
 import type { Contact } from '@/lib/meshcore/types'
-import { errorText, runCli, sendMessage } from '@/lib/session'
+import { errorText, sendMessage } from '@/lib/session'
 import { cn } from '@/lib/utils'
-import { collectPages, collectRequests, FORUM_PATH, forumPlace, forumPrevious, linkTarget, pageRequest } from '@/lib/webpage'
+import {
+  collectPages,
+  collectRequests,
+  deleteRequest,
+  FORUM_PATH,
+  forumPlace,
+  forumPrevious,
+  forumTitle,
+  latestPostTime,
+  linkTarget,
+  pageRequest,
+  parsePostReply,
+} from '@/lib/webpage'
 import { ForumComposer } from './ForumComposer'
 import { PageDocument } from './PageDocument'
 import { PageEditor } from './PageEditor'
 import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
+import { isUnread, markSeen, useForumSeen } from '@/store/forumSeen'
 import { keepTrail, usePageTrails } from '@/store/pageTrails'
 
 /** How long a request or a half-loaded page waits before the view says nothing more is coming. */
@@ -96,25 +109,69 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
   /** In the room's forum: a page of its topics, or of a topic. */
   const place = forumPlace(path)
   const previous = place && forumPrevious(place)
+  /** A deletion on its way: what was sent, when, and from which page. */
+  const [unposting, setUnposting] = useState<{ request: string; at: number; path: string; postsHere: number } | null>(null)
   async function deletePost(time: number) {
     if (place?.kind !== 'topic') return
+    const request = deleteRequest(place.id, time)
+    const postsHere = page?.source.split('\n').filter((l) => l.startsWith('@')).length ?? 0
+    setUnposting({ request, at: Date.now(), path, postsHere })
     try {
-      const reply = (await runCli(toHex(contact.publicKey), `forum.rm ${place.id} ${time.toString(16).padStart(8, '0')}`)).trim()
-      if (!/^OK\b/.test(reply)) throw new Error(reply.replace(/^Err\s*-\s*/, 'The room said: '))
-      if (/removed topic/.test(reply)) {
+      await sendMessage(convKey, request)
+    } catch (e) {
+      setUnposting(null)
+      toast.error('Could not delete the post', { description: errorText(e) })
+    }
+  }
+  // The room's answer to a deletion, or its radio not confirming the message.
+  useEffect(() => {
+    if (!unposting) return
+    const answer = messages.findLast((m) => m.direction === 'in' && m.receivedAt >= unposting.at && parsePostReply(m.text)?.kind !== 'posted' && parsePostReply(m.text))
+    const reply = answer && parsePostReply(answer.text)
+    if (reply?.kind === 'deleted') {
+      setUnposting(null)
+      if (reply.path === FORUM_PATH) {
         toast.success('Topic deleted')
         go(FORUM_PATH)
       } else {
         toast.success('Post deleted')
         // The last post on a later page: that page is gone now, so show the one before.
-        const postsHere = page?.source.split('\n').filter((l) => l.startsWith('@')).length ?? 0
-        if (postsHere <= 1 && previous) go(previous.path)
-        else void ask(path)
+        const before = forumPlace(unposting.path)
+        const previousPage = before && forumPrevious(before)
+        if (unposting.postsHere <= 1 && previousPage) go(previousPage.path)
+        else void ask(unposting.path)
       }
-    } catch (e) {
-      toast.error('Could not delete the post', { description: errorText(e) })
+      return
     }
-  }
+    if (reply?.kind === 'refused') {
+      setUnposting(null)
+      toast.error("The room didn't delete the post", { description: reply.why.charAt(0).toUpperCase() + reply.why.slice(1) })
+      return
+    }
+    const sent = messages.findLast((m) => m.direction === 'out' && m.text === unposting.request && m.receivedAt >= unposting.at)
+    if (sent?.status === 'failed') {
+      setUnposting(null)
+      toast.error('The room did not confirm the deletion', { description: 'It may be out of range. Try again in a while.' })
+    }
+  }, [messages, unposting]) // eslint-disable-line react-hooks/exhaustive-deps -- go and ask change every render
+  useEffect(() => {
+    if (!unposting) return
+    const t = setTimeout(() => {
+      setUnposting(null)
+      toast.error('No answer from the room', { description: 'The post may still be deleted: load the page again to see.' })
+    }, NO_ANSWER_MS)
+    return () => clearTimeout(t)
+  }, [unposting])
+
+  // Unread topics: the latest post seen in each topic, kept here. A topic's page marks its posts seen once it is whole.
+  const seen = useForumSeen((s) => s.rooms[convKey])
+  const shownSource = page?.complete ? page.source : null
+  const topicId = place?.kind === 'topic' ? place.id : null
+  useEffect(() => {
+    if (topicId !== null && shownSource) markSeen(convKey, topicId, latestPostTime(shownSource))
+  }, [convKey, topicId, shownSource])
+  /** A topic's title on its later pages, which the room leaves out: from its first page or the topics, saved here. */
+  const title = place?.kind === 'topic' && place.page > 1 ? (forumTitle(pages, place.id) ?? `Topic ${place.id}`) : null
   function back() {
     keepTrail(convKey, goBack(trail, Date.now())) // shown from what arrived before; reload asks again
   }
@@ -205,18 +262,28 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
           canSend={canSend}
           saved={offline ? (p) => saved.has(p) : undefined}
           faded={waiting && !checking}
-          onDeletePost={isAdmin && canSend && !offline && place?.kind === 'topic' ? setDeleting : undefined}
-          before={previous && (
-            <button
-              type="button"
-              onClick={() => go(previous.path)}
-              disabled={offline ? !saved.has(previous.path) : !canSend}
-              className="mb-2 flex items-center gap-1 text-sm text-primary hover:underline disabled:pointer-events-none disabled:opacity-60"
-            >
-              <ChevronUp className="size-4" aria-hidden />
-              {previous.label}
-            </button>
-          )}
+          onDeletePost={canSend && !offline && place?.kind === 'topic' && !unposting ? setDeleting : undefined}
+          deleteAny={isAdmin}
+          unread={place?.kind === 'topics' ? (topic, last) => isUnread(seen, topic, last) : undefined}
+          before={
+            place && (place.kind === 'topic' || previous) ? (
+              <div className="mb-2">
+                <div className="flex items-center gap-4 text-sm">
+                  {place.kind === 'topic' && (
+                    <ForumNavButton onClick={() => go(FORUM_PATH)} disabled={offline ? !saved.has(FORUM_PATH) : !canSend}>
+                      <ArrowLeft className="size-4" aria-hidden /> Forum
+                    </ForumNavButton>
+                  )}
+                  {previous && (
+                    <ForumNavButton onClick={() => go(previous.path)} disabled={offline ? !saved.has(previous.path) : !canSend}>
+                      <ChevronUp className="size-4" aria-hidden /> {previous.label}
+                    </ForumNavButton>
+                  )}
+                </div>
+                {title && <h1 className="mt-3 mb-3 text-2xl font-semibold tracking-tight">{title}</h1>}
+              </div>
+            ) : undefined
+          }
         >
           {!page.complete &&
             page.bodies.map((b, i) =>
@@ -289,6 +356,20 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+/** A link the app adds to the room's forum pages, which leave them out to save bytes. */
+function ForumNavButton({ onClick, disabled, children }: { onClick: () => void; disabled: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex items-center gap-1 text-primary hover:underline disabled:pointer-events-none disabled:opacity-60"
+    >
+      {children}
+    </button>
   )
 }
 

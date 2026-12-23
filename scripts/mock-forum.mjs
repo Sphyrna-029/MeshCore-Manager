@@ -10,9 +10,7 @@ const MAX_PAGE = 99
 const CHUNKS = 3
 const CHUNK_MAX = 139
 const REC_HDR = 11
-const NEXT_LINE_MAX = 23 // "=> /b/9999/99 Next page"
-const BACK_LINE = '=> /b Forum'
-const MORE_LINE_MAX = 22 // "=> /b/p99 Older topics"
+const POST_HEAD_LEN = 18 // "@<key> <time>"
 
 const bytes = (s) => Buffer.byteLength(s)
 const hex8 = (n) => (n >>> 0).toString(16).padStart(8, '0')
@@ -80,6 +78,21 @@ export function createForum() {
     return { id: topic }
   }
 
+  /** Removes a post for the author with that key (8 hex) or the room's admin, by the firmware's rules: { gone } (the
+   * topic went with it) or { why }. */
+  function removeBy(id, time, key, admin) {
+    const mine = posts.filter((p) => p.topic === id)
+    if (!mine.length) return { why: 'that topic is gone: old topics make room for new ones' }
+    const post = mine.find((p) => p.time === time)
+    if (!post) return { why: 'that post is gone' }
+    if (!admin && post.key !== key) return { why: 'only its author or an admin can delete a post' }
+    const first = post === mine[0]
+    if (!admin && first && mine.some((p) => p.key !== mine[0].key)) return { why: 'others have replied: only an admin can delete the topic now' }
+    if (first) removeTopic(id)
+    else posts.splice(posts.indexOf(post), 1)
+    return { gone: first }
+  }
+
   /** Removes a post by its time; its whole topic if it is the first. */
   function removePost(id, time) {
     const i = posts.findIndex((p) => p.topic === id && p.time === time)
@@ -89,24 +102,58 @@ export function createForum() {
     return true
   }
 
-  // Lines into up to 3 chunks of at most CHUNK_MAX bytes, each line whole.
-  const packer = () => ({ chunks: [''], len: 0 })
-  function add(p, line) {
-    const n = bytes(line)
-    if (p.len > 0 && p.len + 1 + n > CHUNK_MAX) {
-      if (p.chunks.length === CHUNKS) return false
-      p.chunks.push('')
-      p.len = 0
-    }
-    if (n > CHUNK_MAX) return false
-    p.chunks[p.chunks.length - 1] += (p.len > 0 ? '\n' : '') + line
-    p.len += (p.len > 0 ? 1 : 0) + n
+  // Lines into up to 3 chunks of at most CHUNK_MAX bytes, as the firmware's Packer: chunks are Buffers.
+  const packer = () => ({ chunks: [Buffer.alloc(0)], len: 0 })
+  const copy = (p) => ({ chunks: [...p.chunks], len: p.len })
+  const room = (p) => (p.len > 0 ? CHUNK_MAX - p.len - 1 : CHUNK_MAX)
+  function put(p, line, prefix = '') {
+    const last = p.chunks.length - 1
+    p.chunks[last] = Buffer.concat([p.chunks[last], Buffer.from(p.len > 0 ? '\n' : ''), Buffer.from(prefix), line])
+    p.len = p.chunks[last].length
+  }
+  function next(p) {
+    if (p.chunks.length === CHUNKS) return false
+    p.chunks.push(Buffer.alloc(0))
+    p.len = 0
     return true
   }
-  function fits(p, line, ...after) {
-    const q = { chunks: [...p.chunks], len: p.len }
-    return add(q, line) && after.every((n) => add(q, 'x'.repeat(n)))
+  const roomFor = (p, r) => r === 0 || p.chunks.length < CHUNKS || room(p) >= r
+  function add(p, line) {
+    if (line.length > room(p) && !next(p)) return false
+    put(p, line)
+    return true
   }
+  const fits = (p, line, r) => {
+    const q = copy(p)
+    return add(q, line) && roomFor(q, r)
+  }
+  // Where a line can be cut to fill what is left of this chunk, or 0 (see the firmware).
+  function cut(p, line) {
+    let f = room(p)
+    if (f >= line.length) return 0
+    while (f > 0 && (line[f] & 0xc0) === 0x80) f--
+    while (f > 0 && line[f - 1] === 0x20) f--
+    return f >= POST_HEAD_LEN + 2 ? f : 0
+  }
+  function addPost(p, line, r) {
+    const q = copy(p)
+    const f = line.length <= room(q) ? 0 : cut(q, line)
+    if (line.length <= room(q)) put(q, line)
+    else if (!next(q)) return false
+    else put(q, f ? line.subarray(f) : line, f ? '+' : '')
+    if (!roomFor(q, r)) return false
+    if (line.length <= room(p)) put(p, line)
+    else if (f) {
+      put(p, line.subarray(0, f))
+      next(p)
+      put(p, line.subarray(f), '+')
+    } else {
+      next(p)
+      put(p, line)
+    }
+    return true
+  }
+  const done = (p) => (p.len > 0 ? p.chunks : p.chunks.slice(0, -1)).map((c) => c.toString())
 
   function postLine(p, first) {
     let text = p.text
@@ -115,27 +162,26 @@ export function createForum() {
   }
 
   const topicPath = (id, k) => (k <= 1 ? `/b/${id}` : `/b/${id}/${k}`)
+  const nextLink = (id, k) => Buffer.from(`=> ${topicPath(id, k)}`)
 
-  /** The pages of a topic, each its chunks. */
+  /** The pages of a topic, each its chunks: the title on the first page only, posts packed and cut across chunks, and a
+   * link to the next page on all but the last. */
   function topicPages(id) {
     const mine = posts.filter((p) => p.topic === id)
-    const head = `# ${titleOf(mine[0])}`
     const pages = []
     let p = packer()
-    add(p, head)
+    add(p, Buffer.from(`# ${titleOf(mine[0])}`))
     mine.forEach((post, i) => {
-      const line = postLine(post, i === 0)
-      if (!fits(p, line, NEXT_LINE_MAX, bytes(BACK_LINE))) {
-        add(p, `=> ${topicPath(id, pages.length + 2)} Next page`)
-        add(p, BACK_LINE)
-        pages.push(p.chunks)
+      const line = Buffer.from(postLine(post, i === 0))
+      const more = i + 1 < mine.length
+      if (!addPost(p, line, more ? nextLink(id, pages.length + 2).length : 0)) {
+        add(p, nextLink(id, pages.length + 2))
+        pages.push(done(p))
         p = packer()
-        add(p, head)
+        addPost(p, line, more ? nextLink(id, pages.length + 2).length : 0)
       }
-      add(p, line)
     })
-    add(p, BACK_LINE)
-    pages.push(p.chunks)
+    pages.push(done(p))
     return pages
   }
 
@@ -143,17 +189,18 @@ export function createForum() {
     const t = topics().sort((a, b) => b.last - a.last || b.first - a.first)
     const pages = []
     let p = packer()
-    if (!t.length) add(p, 'No topics yet.')
-    for (const x of t) {
-      const line = `#${x.id} ${x.posts} ${hex8(x.last)} ${titleOf(posts[x.first])}`
-      if (!fits(p, line, MORE_LINE_MAX)) {
-        add(p, `=> /b/p${pages.length + 2} Older topics`)
-        pages.push(p.chunks)
+    if (!t.length) add(p, Buffer.from('No topics yet.'))
+    t.forEach((x, i) => {
+      const line = Buffer.from(`#${x.id} ${x.posts} ${hex8(x.last)} ${titleOf(posts[x.first])}`)
+      const more = Buffer.from(`=> /b/p${pages.length + 2}`)
+      if (!fits(p, line, i + 1 < t.length ? more.length : 0)) {
+        add(p, more)
+        pages.push(done(p))
         p = packer()
       }
       add(p, line)
-    }
-    pages.push(p.chunks)
+    })
+    pages.push(done(p))
     return pages
   }
 
@@ -184,6 +231,7 @@ export function createForum() {
 
   return {
     post,
+    removeBy,
     removePost,
     removeTopic,
     clear: () => ((posts = []), (nextId = 1)),
@@ -192,5 +240,6 @@ export function createForum() {
     exists,
     lastPagePath: (id) => topicPath(id, topicPages(id).length),
     stats: () => ({ topics: topics().length, posts: posts.length, used: used() }),
+    topicIds: () => topics().map((t) => t.id),
   }
 }
