@@ -88,6 +88,26 @@ export type SentStatus =
   /** The room took the message, but its answer never came. */
   | { kind: 'unknown' }
 
+/** How long the room still keeps a message that's waiting, by this device's clock. null for any other message. */
+export function mailTimeLeft(status: SentStatus, now = Date.now()): { left: number; until: number; fraction: number } | null {
+  if (status.kind !== 'waiting') return null
+  const keep = MAIL_MAX_AGE_SECS * 1000
+  const until = status.since + keep
+  const left = Math.max(0, until - now)
+  return { left, until, fraction: Math.min(1, left / keep) }
+}
+
+/** "7 d left", "4 d 12 h left", "5 h 12 min left", "40 min left": to the hour while more than a day is left. */
+export function timeLeftText(ms: number): string {
+  const mins = ms >= 86_400_000 ? Math.round(ms / 3_600_000) * 60 : Math.max(1, Math.floor(ms / 60_000))
+  const d = Math.floor(mins / 1440)
+  const h = Math.floor((mins % 1440) / 60)
+  const m = mins % 60
+  if (d) return h ? `${d} d ${h} h left` : `${d} d left`
+  if (h) return m ? `${h} h ${m} min left` : `${h} h left`
+  return `${m} min left`
+}
+
 export type MailItem =
   /** at: when it was left, or when it came here (got) if the room's clock can't be right; left says which. */
   | { kind: 'in'; key: string; from: string; text: string; at: number; got: number; left: boolean }

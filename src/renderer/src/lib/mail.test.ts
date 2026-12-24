@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectMail, isMailTraffic, mailRequest, mailThreads, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, unreadMail } from './mail'
+import { collectMail, isMailTraffic, mailRequest, mailThreads, mailTimeLeft, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, timeLeftText, unreadMail } from './mail'
 import { isPageTraffic, parsePostReply, postedPath } from './webpage'
 
 const ROOM = 'cc'.repeat(32)
@@ -103,5 +103,28 @@ describe('collectMail', () => {
     expect(threads.map((t) => t.with)).toEqual([ALICE, BOB])
     expect(threads[0].items.map((i) => i.text)).toEqual(['first from alice', 'back to alice'])
     expect(threads[0].latest.kind).toBe('out')
+  })
+})
+
+describe('time left', () => {
+  const H = 3600_000
+  const since = 1_800_000_000_000
+  it('counts down the 7 days from when the room took it, by our clock', () => {
+    const waiting = { kind: 'waiting' as const, time: 1, since }
+    expect(mailTimeLeft(waiting, since)).toEqual({ left: 168 * H, until: since + 168 * H, fraction: 1 })
+    expect(mailTimeLeft(waiting, since + 42 * H)?.fraction).toBeCloseTo(0.75)
+    expect(mailTimeLeft(waiting, since + 200 * H)).toMatchObject({ left: 0, fraction: 0 })
+    expect(mailTimeLeft({ kind: 'delivered', at: since }, since)).toBeNull()
+    expect(mailTimeLeft({ kind: 'unknown' }, since)).toBeNull()
+  })
+  it('says it the short way', () => {
+    expect(timeLeftText(168 * H)).toBe('7 d left')
+    expect(timeLeftText(168 * H - 5_000)).toBe('7 d left')
+    expect(timeLeftText(107.6 * H)).toBe('4 d 12 h left')
+    expect(timeLeftText(23.6 * H)).toBe('23 h 36 min left')
+    expect(timeLeftText(5 * H + 12 * 60_000)).toBe('5 h 12 min left')
+    expect(timeLeftText(2 * H)).toBe('2 h left')
+    expect(timeLeftText(40 * 60_000)).toBe('40 min left')
+    expect(timeLeftText(5_000)).toBe('1 min left')
   })
 })

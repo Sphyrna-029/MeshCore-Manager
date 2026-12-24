@@ -17,6 +17,8 @@ import {
   mailRequest,
   mailTextBytes,
   mailThreads,
+  mailTimeLeft,
+  timeLeftText,
   type MailItem,
   type MailThread,
   type SentStatus,
@@ -377,6 +379,36 @@ function Bubble({ item, name, fresh }: { item: MailItem; name: string; fresh: bo
   )
 }
 
+/** Under a day left, the countdown turns amber. */
+const SOON_MS = 24 * 3600_000
+
+/** A pie that empties as the room's week for a message runs down, like a clock hand going round. */
+function TimeLeftPie({ fraction, soon, className }: { fraction: number; soon: boolean; className?: string }) {
+  // A circle drawn with a stroke as wide as its diameter fills as a pie; its dash is the part that's left.
+  const r = 3.5
+  const c = 2 * Math.PI * r
+  return (
+    <svg viewBox="0 0 16 16" className={cn('size-3.5 shrink-0', soon && 'text-amber-600 dark:text-amber-400', className)} aria-hidden>
+      <circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.45" />
+      <circle
+        cx="8"
+        cy="8"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2 * r}
+        strokeDasharray={`${(fraction * c).toFixed(2)} ${c.toFixed(2)}`}
+        transform="rotate(-90 8 8)"
+      />
+    </svg>
+  )
+}
+
+function keptUntilText(until: number) {
+  const when = new Date(until).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+  return `The room keeps it until ${when}, then lets it go. It may go sooner if the room's mailbox fills up.`
+}
+
 function statusInfo(status: SentStatus, name: string): [typeof Clock, string, 'ok' | 'bad' | 'wait'] {
   switch (status.kind) {
     case 'sending':
@@ -398,6 +430,18 @@ function statusInfo(status: SentStatus, name: string): [typeof Clock, string, 'o
 
 function SentLine({ status, name }: { status: SentStatus; name: string }) {
   const [Icon, text, tone] = statusInfo(status, name)
+  const left = mailTimeLeft(status)
+  if (left) {
+    const soon = left.left < SOON_MS
+    return (
+      <span className="flex items-center gap-1" title={keptUntilText(left.until)}>
+        <TimeLeftPie fraction={left.fraction} soon={soon} />
+        {text}
+        <span aria-hidden>·</span>
+        <span className={cn('tabular-nums', soon && 'font-medium text-amber-600 dark:text-amber-400')}>{timeLeftText(left.left)}</span>
+      </span>
+    )
+  }
   return (
     <span className={cn('flex items-center gap-1', tone === 'bad' && 'text-destructive', tone === 'ok' && 'text-primary')}>
       <Icon className={cn('size-3.5 shrink-0', status.kind === 'sending' && 'animate-spin')} aria-hidden />
@@ -408,6 +452,14 @@ function SentLine({ status, name }: { status: SentStatus; name: string }) {
 
 function StatusIcon({ status }: { status: SentStatus }) {
   const [Icon, text, tone] = statusInfo(status, 'them')
+  const left = mailTimeLeft(status)
+  if (left) {
+    return (
+      <span role="img" className="flex" aria-label={`${text}, ${timeLeftText(left.left)}`} title={`Waiting · ${timeLeftText(left.left)}`}>
+        <TimeLeftPie fraction={left.fraction} soon={left.left < SOON_MS} />
+      </span>
+    )
+  }
   return (
     <Icon
       className={cn('size-3.5 shrink-0', tone === 'bad' && 'text-destructive', tone === 'ok' && 'text-primary', status.kind === 'sending' && 'animate-spin')}
