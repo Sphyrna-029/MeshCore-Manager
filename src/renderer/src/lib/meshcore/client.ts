@@ -605,6 +605,11 @@ export class MeshCoreClient {
     return out
   }
 
+  /** A web room's answer to what it has on: see parseRoomFeatures. Rooms on other firmware don't answer. */
+  getWebFeatures(pubKey: Uint8Array): Promise<Uint8Array> {
+    return this.binaryRequest(pubKey, new Writer().u8(BinaryReq.GetWebFeatures).bytes(randomBytes(4)).toBytes())
+  }
+
   discoverPath(pubKey: Uint8Array): Promise<PathDiscoveryResult> {
     const prefix = pubKey.subarray(0, 6)
     return this.remoteRequest(

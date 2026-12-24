@@ -151,3 +151,28 @@ export function collectMail(messages: MailMessage[], roomKey: string, now: numbe
 export function unreadMail(items: MailItem[], since: number): number {
   return items.filter((i) => i.kind === 'in' && i.got > since).length
 }
+
+/** The mail exchanged with one person through the room: what they left you and what you left them, oldest first. */
+export interface MailThread {
+  /** Their key: the first 16 hex digits. */
+  with: string
+  items: MailItem[]
+  latest: MailItem
+}
+
+/** Mail by person, the most recent conversation first. */
+export function mailThreads(items: MailItem[]): MailThread[] {
+  const byPerson = new Map<string, MailItem[]>()
+  for (const item of items) {
+    const key = item.kind === 'in' ? item.from : item.to
+    const list = byPerson.get(key)
+    if (list) list.push(item)
+    else byPerson.set(key, [item])
+  }
+  return [...byPerson]
+    .map(([key, list]) => {
+      const sorted = [...list].sort((a, b) => a.at - b.at)
+      return { with: key, items: sorted, latest: sorted[sorted.length - 1] }
+    })
+    .sort((a, b) => b.latest.at - a.latest.at)
+}

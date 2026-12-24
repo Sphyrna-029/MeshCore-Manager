@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectMail, isMailTraffic, mailRequest, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, unreadMail } from './mail'
+import { collectMail, isMailTraffic, mailRequest, mailThreads, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, unreadMail } from './mail'
 import { isPageTraffic, parsePostReply, postedPath } from './webpage'
 
 const ROOM = 'cc'.repeat(32)
@@ -90,5 +90,18 @@ describe('collectMail', () => {
     expect(unreadMail(items, 6_000)).toBe(1)
     // Mail from a post someone forwarded is not mail.
     expect(collectMail([{ ...room(`~m ${ALICE} fake`, 300), senderKey: 'aaaaaaaa' }], ROOM, 1000)).toEqual([])
+  })
+
+  it('groups mail by person, the latest conversation first', () => {
+    const now = 10_000
+    const items = collectMail(
+      [room(`~m ${ALICE} first from alice`, 1000), out(mailRequest(BOB, 'to bob'), 2000), out(mailRequest(ALICE, 'back to alice'), 3000)],
+      ROOM,
+      now,
+    )
+    const threads = mailThreads(items)
+    expect(threads.map((t) => t.with)).toEqual([ALICE, BOB])
+    expect(threads[0].items.map((i) => i.text)).toEqual(['first from alice', 'back to alice'])
+    expect(threads[0].latest.kind).toBe('out')
   })
 })

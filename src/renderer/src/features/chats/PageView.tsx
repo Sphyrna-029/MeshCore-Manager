@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronUp, Globe, Pencil, RotateCw, Settings } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronUp, Globe, MessagesSquare, Pencil, Plus, RotateCw, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -27,6 +27,7 @@ import {
   FORUM_PATH,
   forumPlace,
   forumPrevious,
+  forumOpening,
   forumStarter,
   forumTitle,
   forumTopicInfo,
@@ -44,6 +45,7 @@ import { RoomSettings } from './RoomSettings'
 import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
 import { isUnread, markSeen, useForumSeen } from '@/store/forumSeen'
 import { keepTrail, usePageTrails } from '@/store/pageTrails'
+import { useRoomFeatures } from '@/store/roomFeatures'
 
 /** How long a request or a half-loaded page waits before the view says nothing more is coming. */
 const NO_ANSWER_MS = 20_000
@@ -69,6 +71,7 @@ interface Props {
 export function PageView({ convKey, contact, messages, canSend, isAdmin, offline = false }: Props) {
   const [editing, setEditing] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [newTopic, setNewTopic] = useState(false)
   const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
   /** The time of the forum post the admin asked to delete. */
   const [deleting, setDeleting] = useState<number | null>(null)
@@ -115,6 +118,23 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
   }
   /** In the room's forum: a page of its topics, or of a topic. */
   const place = forumPlace(path)
+  // What the room's admin turned off. Others then get the forum in place of the pages; an admin still sees both.
+  const features = useRoomFeatures((s) => s.rooms[toHex(contact.publicKey)])
+  const pagesOff = !!features && !features.pages
+  const forumOff = !!features && !features.forum
+  const onlyForum = pagesOff && !forumOff && !isAdmin && !place
+  useEffect(() => {
+    if (onlyForum) keepTrail(convKey, visit(trail, '/b', Date.now()))
+  }, [onlyForum, convKey, trail])
+  /** Why this login can't post to the forum, if it can't. */
+  const postWhy = !canSend
+    ? 'Connect and log in to post'
+    : forumOff && !isAdmin
+      ? 'The forum is off'
+      : !isAdmin && ((login?.aclPermissions ?? 0) & 3) < 2
+        ? 'Log in with the room password to post'
+        : undefined
+  const adminOnly = isAdmin && (place ? forumOff : pagesOff) ? (place ? 'The forum is off: only admins see it.' : 'Pages are off: only admins see them.') : null
   const previous = place && forumPrevious(place)
   /** A deletion on its way: what was sent, when, and from which page. */
   const [unposting, setUnposting] = useState<{ request: string; at: number; path: string; postsHere: number } | null>(null)
@@ -182,7 +202,15 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
   /** The forum's header: a topic's title (the room sends it only on the first page), what is known of it, and the page. */
   const forumHeader = useMemo(() => {
     if (!place || !page) return null
-    if (place.kind === 'topics') return { title: 'Forum', about: place.page > 1 ? `Page ${place.page}` : null }
+    if (place.kind === 'topics') {
+      const listed = [...page.source.matchAll(/^#\d+ (\d+) [0-9a-f]{8} /gm)]
+      const posts = listed.reduce((n, m) => n + Number(m[1]), 0)
+      const about = listed.length
+        ? [`${listed.length} ${listed.length === 1 ? 'topic' : 'topics'}`, `${posts} ${posts === 1 ? 'post' : 'posts'}`, place.page > 1 ? `page ${place.page}` : null]
+        : [place.page > 1 ? `Page ${place.page}` : null]
+      const text = about.filter(Boolean).join(' · ')
+      return { title: 'Forum', about: text ? text.charAt(0).toUpperCase() + text.slice(1) : null }
+    }
     if (!thread) return null
     const info = forumTopicInfo(pages, place.id)
     const postsHere = page.source.split('\n').filter((l) => l.startsWith('@')).length
@@ -261,7 +289,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
         <Pencil className="size-3.5" /> Edit
       </Button>
-      <Button size="icon" variant="ghost" className="size-8" disabled={!canSend} aria-label="Room settings" title="Who can read, passwords, users and page size" onClick={() => setSettingsOpen(true)}>
+      <Button size="icon" variant="ghost" className="size-8" disabled={!canSend} aria-label="Room settings" title="Features, passwords, users and page size" onClick={() => setSettingsOpen(true)}>
         <Settings className="size-4" />
       </Button>
     </>
@@ -293,6 +321,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       <p className="shrink-0 border-b px-4 py-1 text-xs text-muted-foreground" role="status">
         {status}
       </p>
+      {adminOnly && <p className="shrink-0 border-b bg-muted px-4 py-1 text-xs text-muted-foreground">{adminOnly} Turn it on in the room's settings.</p>}
 
       {page ? (
         <PageDocument
@@ -307,6 +336,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
           forum={place?.kind === 'topics' || thread ? place : null}
           complete={page.complete}
           starter={place?.kind === 'topic' ? forumStarter(pages, place.id) : null}
+          opening={place?.kind === 'topics' ? (id) => forumOpening(pages, id) : undefined}
           before={
             place && (place.kind === 'topic' || previous || forumHeader) ? (
               <div className="mb-4">
@@ -323,15 +353,36 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
                   )}
                 </div>
                 {forumHeader && (
-                  <div className={cn(place.kind === 'topic' || previous ? 'mt-3' : 'mt-1')}>
-                    <h1 className="text-2xl font-semibold tracking-tight">{forumHeader.title}</h1>
-                    {forumHeader.about && <p className="mt-1 text-sm text-muted-foreground">{forumHeader.about}</p>}
+                  <div className={cn('flex items-start gap-4', place.kind === 'topic' || previous ? 'mt-3' : 'mt-1')}>
+                    <div className="min-w-0 flex-1">
+                      <h1 className="text-2xl font-semibold tracking-tight">{forumHeader.title}</h1>
+                      {forumHeader.about && <p className="mt-1 text-sm text-muted-foreground">{forumHeader.about}</p>}
+                    </div>
+                    {place.kind === 'topics' && !offline && (
+                      <Button className="shrink-0 gap-1.5" disabled={!!postWhy} title={postWhy} onClick={() => setNewTopic(true)}>
+                        <Plus className="size-4" /> New topic
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>
             ) : undefined
           }
         >
+          {place?.kind === 'topics' && page.complete && !/^#\d+ /m.test(page.source) && (
+            <div className="mt-2 rounded-xl border border-dashed px-6 py-12 text-center">
+              <MessagesSquare className="mx-auto mb-3 size-8 text-muted-foreground" aria-hidden />
+              <p className="font-medium">No topics yet</p>
+              <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+                Ask a question, plan a meetup or share news. Everyone who can read the forum can reply.
+              </p>
+              {!offline && (
+                <Button className="mt-4 gap-1.5" disabled={!!postWhy} title={postWhy} onClick={() => setNewTopic(true)}>
+                  <Plus className="size-4" /> Start the first topic
+                </Button>
+              )}
+            </div>
+          )}
           {/* A guest asked for what the room keeps for members: the password, right here. */}
           {page.complete && page.total === 1 && login && !login.isAdmin && !((login.aclPermissions ?? 0) & 3) && /^# Members only$/m.test(page.source) && (
             <div className="mt-6 rounded-lg border bg-background p-4 text-foreground">
@@ -391,7 +442,18 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
           </div>
         </div>
       )}
-      {place && !offline && <ForumComposer convKey={convKey} place={place} canSend={canSend} messages={messages} onPosted={go} />}
+      {place && !offline && (place.kind === 'topics' || thread) && (
+        <ForumComposer
+          convKey={convKey}
+          place={place}
+          canSend={canSend && !postWhy}
+          why={postWhy}
+          messages={messages}
+          onPosted={go}
+          newTopicOpen={newTopic}
+          onNewTopicOpenChange={setNewTopic}
+        />
+      )}
       <AlertDialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

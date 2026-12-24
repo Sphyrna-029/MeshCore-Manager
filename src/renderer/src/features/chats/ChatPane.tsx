@@ -45,6 +45,8 @@ import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from 
 import { Composer } from './Composer'
 import { MessageBubble } from './MessageBubble'
 import { MailView } from './MailView'
+import { roomViews, type RoomView } from '@/lib/roomFeatures'
+import { useRoomFeatures } from '@/store/roomFeatures'
 import { PageView } from './PageView'
 import { RoomLogin } from './RoomLogin'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
@@ -102,19 +104,23 @@ export function ChatPane({ convKey }: { convKey: string }) {
   // A room that serves web pages: its page requests and chunks belong to the page view, not the chat.
   const roomConv = group === 'room'
   const hasPages = useMemo(() => roomConv && messages.some((m) => m.direction === 'in' && parseChunk(m.text) !== null), [messages, roomConv])
-  // Its mailbox: mail it kept for us, and what we left. Offered once the room serves pages (a room without pages would
-  // post the request to its chat), or once it has given us mail.
+  // Its mailbox: mail it kept for us, and what we left.
   const roomKey = roomConv ? info?.keyHex : undefined
   const hasMail = useMemo(() => !!roomKey && messages.some((m) => isMailTraffic(m, roomKey)), [messages, roomKey])
-  const mailOk = roomConv && (hasPages || hasMail)
+  // What the room has on, if it said: its admin can turn chat, pages, the forum and mail off.
+  const features = useRoomFeatures((s) => (roomKey ? s.rooms[roomKey] : undefined))
+  const adminHere = !!roomKey && !!logins[roomKey]?.isAdmin
+  const views = roomConv ? roomViews(features, { isAdmin: adminHere, hasPages, hasMail }) : []
   const chat = useMemo(
     () => (roomConv ? visible.filter((m) => !isPageTraffic(m) && !(roomKey && isMailTraffic(m, roomKey))) : visible),
     [visible, roomConv, roomKey],
   )
-  const chosenView = conv?.roomView ?? (hasPages ? 'page' : 'chat')
-  const roomView = !roomConv ? 'chat' : chosenView === 'mail' && !mailOk ? 'chat' : chosenView
+  const chosenView = conv?.roomView ?? (hasPages || (features && !features.chat) ? 'page' : 'chat')
+  // A view the room has turned off goes to the first one still on; with none on, the room has nothing to show.
+  const roomView: RoomView | 'none' = !roomConv ? 'chat' : views.includes(chosenView) ? chosenView : views.length ? views[0] : 'none'
   const showPage = roomView === 'page'
   const showMail = roomView === 'mail'
+  const showNone = roomView === 'none'
   const mailSeen = useMailSeen((s) => s.rooms[convKey] ?? 0)
   const newMail = useMemo(
     () => (roomKey && hasMail && !showMail ? unreadMail(collectMail(messages, roomKey, Math.floor(Date.now() / 1000)), mailSeen) : 0),
@@ -210,10 +216,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
   // Back from the page view or the login form, the chat opens at its newest message.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (showPage || showMail || gated || !el) return
+    if (showPage || showMail || showNone || gated || !el) return
     el.scrollTop = el.scrollHeight
     atBottom.current = true
-  }, [showPage, showMail, gated])
+  }, [showPage, showMail, showNone, gated])
 
   const jump = () => {
     const el = scroller.current
@@ -313,9 +319,11 @@ export function ChatPane({ convKey }: { convKey: string }) {
               [
                 ['page', 'Page', Globe],
                 ['chat', 'Chat', MessageSquare],
-                ...(mailOk ? ([['mail', 'Mail', Mail]] as const) : []),
+                ['mail', 'Mail', Mail],
               ] as const
-            ).map(([view, label, Icon]) => (
+            )
+              .filter(([view]) => views.includes(view))
+              .map(([view, label, Icon]) => (
               <Button
                 key={view}
                 size="sm"
@@ -336,7 +344,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             ))}
           </div>
         )}
-        {showPage || showMail || gated ? null : searchOpen ? (
+        {showPage || showMail || showNone || gated ? null : searchOpen ? (
           <div className="flex items-center gap-1">
             <Input
               autoFocus
@@ -447,7 +455,14 @@ export function ChatPane({ convKey }: { convKey: string }) {
             messages={messages}
             canSend={online && !!login && !blocked}
             mayLeave={!!login && (login.isAdmin || ((login.aclPermissions ?? 0) & 3) >= 2)}
+            mailOff={!!features && !features.mail}
           />
+        </div>
+      ) : showNone ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <p className="max-w-sm text-center text-sm text-muted-foreground">
+            Nothing is on in this room right now. Its admin has turned chat, pages and mail off.
+          </p>
         </div>
       ) : showPage && contact ? (
         <div className="min-h-0 flex-1">
@@ -505,7 +520,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
       )}
 
-      {!showPage && !showMail && !gated && (
+      {!showPage && !showMail && !showNone && !gated && (
         <Composer
           convKey={convKey}
           disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}

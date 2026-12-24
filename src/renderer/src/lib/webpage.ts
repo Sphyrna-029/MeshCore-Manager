@@ -177,6 +177,13 @@ export function forumStarter(pages: { path: string; bodies: (string | undefined)
   return first ? (/^# .*\n@([0-9a-f]{8}) [0-9a-f]{8}/.exec(first.bodies[0]!)?.[1] ?? null) : null
 }
 
+/** A topic's first post, from its first page saved here: who wrote it (the start of their key) and how it starts. */
+export function forumOpening(pages: { path: string; bodies: (string | undefined)[] }[], id: number): { key: string; text: string } | null {
+  const first = pages.findLast((p) => p.path === `${FORUM_PATH}/${id}` && p.bodies[0] !== undefined)
+  const m = first && /^# .*\n@([0-9a-f]{8}) [0-9a-f]{8} ?(.*)/.exec(first.bodies[0]!)
+  return m ? { key: m[1], text: m[2].trim() } : null
+}
+
 /** The latest post time on a forum page, or 0. */
 export function latestPostTime(source: string): number {
   let latest = 0

@@ -1,5 +1,5 @@
 import { createElement, useMemo, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, MessageSquare, MessagesSquare, Trash2 } from 'lucide-react'
 import { Avatar } from '@/components/NodeIcon'
 import { relativeTime } from '@/lib/format'
 import { toHex } from '@/lib/meshcore/bytes'
@@ -57,6 +57,7 @@ export function PageDocument({
   forum,
   complete,
   starter,
+  opening,
   before,
   children,
 }: {
@@ -78,6 +79,8 @@ export function PageDocument({
   complete?: boolean
   /** Who started the topic, when known: their replies are marked. */
   starter?: string | null
+  /** A forum's topics: how each one starts, from its first page saved here, for the list. */
+  opening?: (topic: number) => { key: string; text: string } | null
   /** Shown above the page. */
   before?: ReactNode
   children?: ReactNode
@@ -87,8 +90,11 @@ export function PageDocument({
     const nodes = parsePage(source)
     // A topic's first page starts with its title, which the page view shows with the rest of the header.
     const first = nodes[0]
-    return topic && typeof first !== 'string' && first?.tag === 'h1' ? nodes.slice(1) : nodes
-  }, [source, topic])
+    if (topic && typeof first !== 'string' && first?.tag === 'h1') return nodes.slice(1)
+    // An empty forum says so in a line, which the page view shows as more than that.
+    if (forum?.kind === 'topics') return nodes.filter((n) => !(typeof n !== 'string' && n.tag === 'p' && n.children.join('') === 'No topics yet.'))
+    return nodes
+  }, [source, topic, forum?.kind])
   const theme = useMemo(() => pageTheme(source), [source])
   const more = tree.some((n) => typeof n !== 'string' && n.tag === 'a' && !!n.href && forumPlace(n.href)?.kind === 'topic')
   const ctx: Ctx = {
@@ -102,6 +108,7 @@ export function PageDocument({
     opener: topic?.page === 1,
     noReplies: !!complete && !more,
     starter: starter ?? null,
+    opening,
     top: true,
   }
   return (
@@ -163,6 +170,7 @@ interface Ctx {
   /** The topic has no more pages, and the page is whole. */
   noReplies: boolean
   starter: string | null
+  opening?: (topic: number) => { key: string; text: string } | null
   /** Children of the page itself: links there are shown as rows, like gemtext link lines. */
   top: boolean
 }
@@ -220,7 +228,7 @@ function PageLink({ href, label, ctx }: { href: string; label: PageNode[]; ctx: 
         onClick={onClick}
         disabled={disabled}
         title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : where}
-        className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed px-3 py-2.5 text-sm font-medium text-primary transition-colors hover:bg-accent disabled:opacity-60"
+        className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg border bg-background px-3 py-2 text-sm font-medium shadow-xs transition-colors hover:bg-accent disabled:opacity-60"
       >
         {render(label, { ...ctx, top: false })}
         <ChevronDown className="size-4" aria-hidden />
@@ -266,7 +274,7 @@ function ForumThread({ posts, ctx }: { posts: PageElement[]; ctx: Ctx }) {
         </h2>
       )}
       {replies.length > 0 ? (
-        <ol className="divide-y overflow-hidden rounded-xl border">
+        <ol className="divide-y overflow-hidden rounded-xl border bg-background">
           {replies.map((p, i) => (
             <ForumReply key={i} node={p} ctx={ctx}>
               {render(p.children, inner)}
@@ -274,7 +282,14 @@ function ForumThread({ posts, ctx }: { posts: PageElement[]; ctx: Ctx }) {
           ))}
         </ol>
       ) : (
-        opener && ctx.noReplies && <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">No replies yet.</p>
+        opener &&
+        ctx.noReplies && (
+          <div className="rounded-xl border border-dashed px-4 py-8 text-center">
+            <MessageSquare className="mx-auto mb-2 size-5 text-muted-foreground" aria-hidden />
+            <p className="text-sm font-medium">No replies yet</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">Be the first to answer, in the box below.</p>
+          </div>
+        )
       )}
     </>
   )
@@ -285,7 +300,7 @@ function ForumOpener({ node, ctx, children }: { node: PageElement; ctx: Ctx; chi
   const { key, time } = node.post!
   const author = useAuthor(key)
   return (
-    <div className="group rounded-xl border bg-muted/50 p-4 sm:p-5">
+    <div className="group rounded-xl border border-l-4 border-l-primary bg-background p-4 shadow-xs sm:p-5">
       <div className="flex items-center gap-3">
         <Avatar name={author.name} seed={author.seed} type={AdvType.Chat} size={40} />
         <div className="min-w-0 flex-1 leading-tight">
@@ -374,21 +389,14 @@ function useAuthor(prefix: string): Author {
   }, [self, contacts, prefix])
 }
 
-/** A forum's topics, as one list: title, replies, and when the latest post came. Narrow, the numbers go under the title. */
+/** A forum's topics, as one list: who started each and how (when saved here), replies, and when the latest post came. */
 function ForumTopics({ topics, ctx }: { topics: PageElement[]; ctx: Ctx }) {
   return (
-    <div className="@container my-2 overflow-hidden rounded-xl border">
-      <div className="hidden grid-cols-[minmax(0,1fr)_5rem_6.5rem] gap-4 border-b bg-muted/50 px-4 py-2 text-xs font-medium text-muted-foreground @md:grid">
-        <span className="pl-5">Topic</span>
-        <span className="text-right">Replies</span>
-        <span className="text-right">Latest post</span>
-      </div>
-      <ul className="divide-y">
-        {topics.map((t, i) => (
-          <ForumTopic key={i} node={t} ctx={ctx} />
-        ))}
-      </ul>
-    </div>
+    <ul className="@container my-2 divide-y overflow-hidden rounded-xl border bg-background shadow-xs">
+      {topics.map((t, i) => (
+        <ForumTopic key={i} node={t} ctx={ctx} />
+      ))}
+    </ul>
   )
 }
 
@@ -399,33 +407,59 @@ function ForumTopic({ node, ctx }: { node: PageElement; ctx: Ctx }) {
   const unread = ctx.unread?.(id, time) ?? false
   const replies = Math.max(0, posts - 1)
   const repliesText = replies === 0 ? 'No replies' : `${replies} ${replies === 1 ? 'reply' : 'replies'}`
+  const opening = ctx.opening?.(id) ?? null
   return (
     <li>
       <button
         type="button"
         onClick={() => ctx.follow(path)}
         disabled={disabled}
-        title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : path}
-        className="grid w-full grid-cols-[minmax(0,1fr)] items-center gap-4 px-4 py-3 text-left transition-colors hover:bg-accent disabled:opacity-60 @md:grid-cols-[minmax(0,1fr)_5rem_6.5rem]"
+        title={disabled ? (ctx.saved ? 'Not saved here. Log in to load it.' : 'Connect and log in to load pages') : undefined}
+        className={cn('flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent disabled:opacity-60', unread && 'bg-primary/[0.04]')}
       >
-        <span className="flex min-w-0 items-center gap-3">
-          <span className={cn('size-2 shrink-0 rounded-full', unread && 'bg-primary')} aria-hidden />
-          <span className="min-w-0">
-            <span className={cn('block truncate', unread ? 'font-semibold' : 'font-medium')}>{render(node.children, { ...ctx, top: false })}</span>
-            <span className="block truncate text-xs text-muted-foreground @md:hidden">
-              {repliesText} · {relativeTime(time * 1000)}
-              {unread && <span className="font-medium text-primary"> · new posts</span>}
+        {opening ? (
+          <StarterAvatar prefix={opening.key} />
+        ) : (
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
+            <MessagesSquare className="size-4" />
+          </span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className={cn('truncate', unread ? 'font-semibold' : 'font-medium')}>{render(node.children, { ...ctx, top: false })}</span>
+            {unread && <span className="shrink-0 rounded-full bg-primary px-1.5 py-px text-[10px] font-semibold text-primary-foreground uppercase">New</span>}
+          </span>
+          {opening?.text && <span className="mt-0.5 block truncate text-sm text-muted-foreground">{opening.text}</span>}
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            {opening && <StarterName prefix={opening.key} />}
+            {opening && <span aria-hidden>·</span>}
+            <span className="@md:hidden">{repliesText}</span>
+            <span className="@md:hidden" aria-hidden>
+              ·
             </span>
-            {unread && <span className="sr-only hidden @md:block">New posts</span>}
+            <span>
+              Active <PostTime time={time} />
+            </span>
           </span>
         </span>
-        <span className="hidden text-right text-sm text-muted-foreground tabular-nums @md:block" aria-label={repliesText}>
-          {replies}
-        </span>
-        <span className="hidden text-right text-sm text-muted-foreground @md:block">
-          <PostTime time={time} />
+        <span className="hidden shrink-0 flex-col items-end gap-0.5 pt-0.5 @md:flex" aria-label={repliesText}>
+          <span className={cn('flex items-center gap-1.5 text-sm tabular-nums', replies ? 'text-foreground' : 'text-muted-foreground')}>
+            <MessageSquare className="size-3.5 text-muted-foreground" aria-hidden />
+            {replies}
+          </span>
+          <span className="text-[11px] text-muted-foreground">{replies === 1 ? 'reply' : 'replies'}</span>
         </span>
       </button>
     </li>
   )
+}
+
+function StarterAvatar({ prefix }: { prefix: string }) {
+  const author = useAuthor(prefix)
+  return <Avatar name={author.name} seed={author.seed} type={AdvType.Chat} size={36} />
+}
+
+function StarterName({ prefix }: { prefix: string }) {
+  const author = useAuthor(prefix)
+  return <span className={cn('truncate', !author.known && 'font-mono')}>{author.name}</span>
 }

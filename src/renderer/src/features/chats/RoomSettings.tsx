@@ -20,7 +20,7 @@ import { Slider } from '@/components/ui/slider'
 import { toHex } from '@/lib/meshcore/bytes'
 import { AdvType } from '@/lib/meshcore/constants'
 import type { Contact } from '@/lib/meshcore/types'
-import { savedPassword, updateSavedPassword } from '@/lib/remote'
+import { askRoomFeatures, savedPassword, updateSavedPassword } from '@/lib/remote'
 import { listRoomUsers, readRoomPassword, readRoomSettings, removeRoomUser, saveRoomSettings, setAdminPassword, setRoomPassword, setRoomUser } from '@/lib/roomPage'
 import {
   changedSettings,
@@ -61,6 +61,7 @@ const values = (s: Settings): RoomSettingValues => ({
   tries: s.tries,
   gap: s.gap,
   rate: s.rate,
+  ...(s.mailbox && { mailbox: s.mailbox }),
 })
 
 interface Confirm {
@@ -139,6 +140,7 @@ export function RoomSettings({ contact, onClose }: { contact: Contact; onClose: 
       setSettings({ state: 'ready', value: { ...saved, ...draft } })
       notePageLimits(keyHex, draft)
       toast.success('Settings saved')
+      void askRoomFeatures(contact)  // so the tabs here follow what was turned on or off
     } catch (e) {
       toast.error("The room didn't take the settings", { description: errorText(e) })
     } finally {
@@ -174,20 +176,25 @@ export function RoomSettings({ contact, onClose }: { contact: Contact; onClose: 
           {saved && draft && (
             <>
               <Section
-                title="Who can read"
-                description="Members know the room password or are on the list of users. Anyone else in range can log in as a guest and read what's open to anyone, but can't post."
+                title="Features"
+                description="Turn each part of the room off, or choose who can read it. Members know the room password or are on the list of users. Anyone else in range can log in as a guest and read what's open to anyone, but can't post."
               >
-                <Row label="Pages" hint="The room's pages: the home page, the wiki and the rest.">
+                <Row label="Pages" hint="The home page, the wiki and the rest. Off, only admins see them.">
                   <WhoToggle label="Pages" value={draft.pages} onChange={(v) => set('pages', v)} />
                 </Row>
-                <Row label="Forum" hint="Reading the forum. Posting always takes the password.">
+                <Row label="Forum" hint="Posting always takes the password. Off, only admins see it.">
                   <WhoToggle label="Forum" value={draft.forum} onChange={(v) => set('forum', v)} />
                 </Row>
-                <Row label="Chat" hint="Every chat message, sent to each guest as it comes in.">
+                <Row label="Chat" hint="Sent to everyone logged in as it comes. Off, the room takes none and sends none.">
                   <WhoToggle label="Chat" value={draft.chat} onChange={(v) => set('chat', v)} />
                 </Row>
-                {draft.pages === 'members' && draft.forum === 'members' && draft.chat === 'members' && (
-                  <p className="text-xs text-muted-foreground">With everything for members, guests can't log in at all.</p>
+                {draft.mailbox && (
+                  <Row label="Mail" hint="Members leave messages for people who aren't around. Off, the room takes no new mail but still gives out what it has.">
+                    <OnOffToggle label="Mail" value={draft.mailbox} onChange={(v) => set('mailbox', v)} />
+                  </Row>
+                )}
+                {draft.pages !== 'anyone' && draft.forum !== 'anyone' && draft.chat !== 'anyone' && (
+                  <p className="text-xs text-muted-foreground">With nothing open to anyone, guests can't log in at all.</p>
                 )}
               </Section>
 
@@ -710,13 +717,37 @@ function AddUserDialog({
 
 function WhoToggle({ label, value, onChange }: { label: string; value: Who; onChange: (v: Who) => void }) {
   return (
-    <div className="flex shrink-0 rounded-md bg-muted p-0.5" role="group" aria-label={`${label}: who can read`}>
-      {(
-        [
-          ['anyone', 'Anyone'],
-          ['members', 'Members only'],
-        ] as const
-      ).map(([v, text]) => (
+    <Choice
+      label={`${label}: on, and who can read`}
+      value={value}
+      onChange={onChange}
+      options={[
+        ['off', 'Off'],
+        ['members', 'Members only'],
+        ['anyone', 'Anyone'],
+      ]}
+    />
+  )
+}
+
+function OnOffToggle({ label, value, onChange }: { label: string; value: 'on' | 'off'; onChange: (v: 'on' | 'off') => void }) {
+  return (
+    <Choice
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={[
+        ['off', 'Off'],
+        ['on', 'On'],
+      ]}
+    />
+  )
+}
+
+function Choice<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: [T, string][] }) {
+  return (
+    <div className="flex shrink-0 rounded-md bg-muted p-0.5" role="group" aria-label={label}>
+      {options.map(([v, text]) => (
         <Button
           key={v}
           size="sm"

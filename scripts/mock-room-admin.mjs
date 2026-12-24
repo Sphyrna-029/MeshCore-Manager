@@ -10,19 +10,24 @@ const THEME = '%theme bg=#0f1f17 fg=#e6efe4 accent=#7ee2a8 font=mono\n'
 
 /** What a guest gets instead of what is for members. */
 export const MEMBERS_ONLY_PAGE = [`${THEME}# Members only\nLog in with the room password to read this.`]
+/** What anyone but an admin gets when an admin turned the pages, or the forum, off. */
+export const PAGES_OFF_PAGE = ["# Pages are off\nThis room's admin has turned its pages off."]
+export const FORUM_OFF_PAGE = ["# The forum is off\nThis room's admin has turned its forum off."]
 
 /**
  * `storedCount()` gives the number of pages admins added, for web.cfg. Users are `{ key: Buffer(32), role: 0 guest |
  * 1 read only | 2 member | 3 admin, blocked, listed, seen: unix seconds or 0 }`, in the order the room has them.
  */
 export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) {
-  const cfg = { pages: true, forum: true, chat: true, chunks: 3, size: TEXT_MAX, tries: 3, gap: 300, rate: 5 }
+  // pages, forum, chat: whether guests may read them; off: what an admin turned off (pages, forum, chat, mail).
+  const cfg = { pages: true, forum: true, chat: true, chunks: 3, size: TEXT_MAX, tries: 3, gap: 300, rate: 5, off: new Set() }
+  const on = (feature) => !cfg.off.has(feature)
   const passwords = { room: 'hello', admin: 'admin' }
   const users = []
   const now = () => Math.floor(Date.now() / 1000)
 
   const find = (key) => users.find((u) => u.key.equals(key))
-  const guestsAllowed = () => cfg.pages || cfg.forum || cfg.chat
+  const guestsAllowed = () => (cfg.pages && on('pages')) || (cfg.forum && on('forum')) || (cfg.chat && on('chat'))
   const onList = (u) => u.listed && (u.role > 0 || u.blocked)
   const remove = (u) => users.splice(users.indexOf(u), 1)
 
@@ -66,8 +71,8 @@ export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) 
   }
 
   function webSet(args) {
-    const help = 'Err - use web.set <key>=<value> ..., keys: pages forum chat chunks size tries gap rate'
-    const next = { ...cfg }
+    const help = 'Err - use web.set <key>=<value> ..., keys: pages forum chat mailbox chunks size tries gap rate'
+    const next = { ...cfg, off: new Set(cfg.off) }
     const words = args.split(' ').filter(Boolean)
     if (!words.length) return help
     const ranges = {
@@ -82,8 +87,15 @@ export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) 
       if (!m) return help
       const [, key, v] = m
       if (['pages', 'forum', 'chat'].includes(key)) {
-        if (v !== 'anyone' && v !== 'members') return `Err - ${key} is anyone or members`
-        next[key] = v === 'anyone'
+        if (v === 'off') next.off.add(key)
+        else if (v === 'anyone' || v === 'members') {
+          next.off.delete(key)
+          next[key] = v === 'anyone'
+        } else return `Err - ${key} is off, members or anyone`
+      } else if (key === 'mailbox') {
+        if (v === 'off') next.off.add('mail')
+        else if (v === 'on') next.off.delete('mail')
+        else return 'Err - mailbox is on or off'
       } else if (ranges[key]) {
         const [lo, hi, range] = ranges[key]
         if (!/^-?\d+$/.test(v) || Number(v) < lo || Number(v) > hi) return `Err - ${key} is ${range}`
@@ -143,9 +155,9 @@ export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) 
   /** An admin's console command, or null when it is none of these. */
   function command(cmd) {
     if (cmd === 'web.cfg') {
-      const who = (b) => (b ? 'anyone' : 'members')
+      const who = (k) => (!on(k) ? 'off' : cfg[k] ? 'anyone' : 'members')
       const used = 21 + storedCount()
-      return `pages=${who(cfg.pages)} forum=${who(cfg.forum)} chat=${who(cfg.chat)} chunks=${cfg.chunks} size=${cfg.size} tries=${cfg.tries} gap=${cfg.gap} rate=${cfg.rate} max_chunks=${MAX_CHUNKS} stored=${storedCount()}/${maxPages} mail=${mailCount()} flash=${used}/110`
+      return `pages=${who('pages')} forum=${who('forum')} chat=${who('chat')} mailbox=${on('mail') ? 'on' : 'off'} chunks=${cfg.chunks} size=${cfg.size} tries=${cfg.tries} gap=${cfg.gap} rate=${cfg.rate} max_chunks=${MAX_CHUNKS} stored=${storedCount()}/${maxPages} mail=${mailCount()} flash=${used}/110`
     }
     if (cmd.startsWith('web.set ')) return webSet(cmd.slice(8))
     if (/^user\.list( -?\d+)?$/.test(cmd)) return userList(Number(cmd.slice(10) || 0))
@@ -180,6 +192,10 @@ export function createRoomAdmin({ storedCount, maxPages, mailCount = () => 0 }) 
     users,
     login,
     command,
+    /** Whether an admin left a feature on: pages, forum, chat or mail. */
+    on,
+    /** The room's answer to REQ_TYPE_GET_WEB_FEATURES: version 1, then a bit for each feature that is on. */
+    features: () => Buffer.of(1, (on('chat') ? 1 : 0) | (on('pages') ? 2 : 0) | (on('forum') ? 4 : 0) | (on('mail') ? 8 : 0)),
     /** Whether a login with this role may read the forum (or the pages). */
     mayRead: (role, isForum) => role > 0 || (isForum ? cfg.forum : cfg.pages),
     /** Whether the room still knows this key (a password change or user.rm can log someone out). */

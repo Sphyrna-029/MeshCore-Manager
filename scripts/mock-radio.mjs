@@ -15,7 +15,7 @@ import crypto from 'node:crypto'
 import { createRegionNode } from './region-firmware.mjs'
 import { createForum } from './mock-forum.mjs'
 import { createMailbox } from './mock-mailbox.mjs'
-import { createRoomAdmin, MEMBERS_ONLY_PAGE } from './mock-room-admin.mjs'
+import { createRoomAdmin, FORUM_OFF_PAGE, MEMBERS_ONLY_PAGE, PAGES_OFF_PAGE } from './mock-room-admin.mjs'
 
 const PORT = Number(process.argv[2] ?? 5000)
 
@@ -505,17 +505,25 @@ const server = net.createServer((sock) => {
   // page's, one "~= <path> <tag>" message instead.
   const servePage = (room, text) => {
     const m = /^GET (\/\S{0,24})(?: ([0-9a-f]{8}))?$/.exec(text)
-    if (!m) return
+    if (!m) return false
     const path = m[1]
     const isForum = !!forum.parsePath(path)
-    const mayRead = roomAdmin.mayRead(roles.get(room.publicKey.toString('hex')) ?? 0, isForum)
-    const chunks = !mayRead ? MEMBERS_ONLY_PAGE : isForum ? forum.page(path) : servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
+    const role = roles.get(room.publicKey.toString('hex')) ?? 0
+    const mayRead = roomAdmin.mayRead(role, isForum)
+    const off = role !== 3 && !roomAdmin.on(isForum ? 'forum' : 'pages')
+    const chunks = off ? (isForum ? FORUM_OFF_PAGE : PAGES_OFF_PAGE) : !mayRead ? MEMBERS_ONLY_PAGE : isForum ? forum.page(path) : servedPage(path) ?? ["# Not found\nThere's no page by that name here.\n=> / Home"]
     const base = now()
     if (m[2] && m[2] === crypto.createHash('sha256').update(chunks.join('\n')).digest('hex').slice(0, 8)) {
       later(1500, () => queueDm(room, `~= ${path} ${m[2]}`, 0, [[]], 0, base))
-      return
+      return true
     }
     chunks.forEach((body, i) => later(1500 + i * 1800, () => queueDm(room, `~${i + 1}/${chunks.length} ${path}\n${body}`, 0, [[]], 0, base + i)))
+    return true
+  }
+  // Chat the admin turned off: the room says so, once, as its own message.
+  const chatOff = (room, text) => {
+    if (roomAdmin.on('chat') || (roles.get(room.publicKey.toString('hex')) ?? 0) < 2 || /^(GET|POST|DEL) \//.test(text)) return
+    later(1200, () => queueDm(room, 'Chat is off in this room.', 0, [[]]))
   }
   // "POST /b <title>\n<text>" or "POST /b/<id> <text>": a forum post, answered "~+ <path>" (the page it is on) or
   // "~! <path> <why>", as the firmware. "DEL /b/<id> <time>": a post deleted, answered "~- /b/<id>" ("~- /b" when its
@@ -530,7 +538,8 @@ const server = net.createServer((sock) => {
     const at = forum.parsePath(path)
     const me = self.publicKey.subarray(0, 4).toString('hex')
     let reply
-    if (del) {
+    if (!roomAdmin.on('forum') && !(del && roles.get(key) === 3)) reply = `~! ${path} the forum is off`
+    else if (del) {
       if (!at || at.topic < 1 || at.page !== 1 || !/^[0-9a-f]{1,8}$/i.test(body)) reply = `~! ${path} use DEL /b/<id> <post time in hex>`
       else if ((roles.get(key) ?? 0) < 2) reply = `~! ${path} this login is read only: log in with the password to delete`
       else {
@@ -552,12 +561,15 @@ const server = net.createServer((sock) => {
     if (!text.startsWith('POST /m ')) return false
     const key = room.publicKey.toString('hex')
     if (!logins.has(key)) return true // not logged in: the firmware doesn't know us
-    const reply = mailbox.leave(text, self.publicKey.toString('hex'), roles.get(key) ?? 0, now(), key)
+    const to = /^POST \/m ([0-9a-fA-F]{16}) /.exec(text)?.[1]?.toLowerCase() ?? '-'
+    const reply = roomAdmin.on('mail')
+      ? mailbox.leave(text, self.publicKey.toString('hex'), roles.get(key) ?? 0, now(), key)
+      : `~m! ${to} mail is off in this room`
     later(1200, () => queueDm(room, reply, 0, [[]]))
-    const to = /^~m\+ ([0-9a-f]{16}) /.exec(reply)?.[1]
-    if (to && contacts.some((c) => c.publicKey.subarray(0, 8).toString('hex') === to)) {
+    const taken = /^~m\+ ([0-9a-f]{16}) /.exec(reply)?.[1]
+    if (taken && contacts.some((c) => c.publicKey.subarray(0, 8).toString('hex') === taken)) {
       later(20000, () => {
-        for (let r = mailbox.next(to); r; r = mailbox.next(to)) mailbox.delivered(r, now())
+        for (let r = mailbox.next(taken); r; r = mailbox.next(taken)) mailbox.delivered(r, now())
       })
     }
     return true
@@ -802,7 +814,7 @@ const server = net.createServer((sock) => {
           const reply = fresh ? cliReply(text, c) : ''
           if (reply) later(1500, () => queueDm(c, reply, 1))
         } else if (c.type === 1) later(2500, () => queueDm(c, `Got it: "${text.slice(0, 80)}"`))
-        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0 && !leaveMail(c, text) && !postToForum(c, text)) servePage(c, text)
+        else if (c.name === 'Web Room' && txtType === 0 && attempt === 0 && !leaveMail(c, text) && !postToForum(c, text) && !servePage(c, text)) chatOff(c, text)
         return
       }
       case Cmd.SendChannelTxtMsg: {
@@ -858,7 +870,11 @@ const server = net.createServer((sock) => {
         const tag = newTag()
         send(sent(tag, false))
         let data = Buffer.alloc(0)
-        if (req[0] === 0x06) {
+        if (req[0] === 0x57) {
+          // Only the web room firmware answers what it has on; other rooms let the request time out.
+          if (c.name !== 'Web Room') return
+          data = roomAdmin.features()
+        } else if (req[0] === 0x06) {
           const prefixLen = req[6] || 6
           const ns = contacts.filter((x) => x !== c && x.type === 2).concat(contacts.filter((x) => x.type === 1).slice(0, 2))
           const nw = w().u16(ns.length).u16(ns.length)

@@ -3,11 +3,12 @@
  * `web.set` for who may read and how big pages are, `user.list`, `user.set` and `user.rm` for the room's list of users.
  */
 
-export type Who = 'anyone' | 'members'
+/** Off, or on for members only or for anyone (guests too). Rooms from before features could be off never say 'off'. */
+export type Who = 'off' | 'members' | 'anyone'
 
 /** What `web.set` can change. */
 export interface RoomSettingValues {
-  /** People without the password (guests) may read the pages, the forum, the chat. */
+  /** Whether the pages, the forum and the chat are on, and if guests (people without the password) may read them. */
   pages: Who
   forum: Who
   chat: Who
@@ -21,6 +22,8 @@ export interface RoomSettingValues {
   gap: number
   /** Forum posts an hour for anyone but an admin; 0 for no limit. */
   rate: number
+  /** Whether the room takes mail, on firmware that can turn it off. */
+  mailbox?: 'on' | 'off'
 }
 
 export interface RoomSettings extends RoomSettingValues {
@@ -61,7 +64,7 @@ export function parseRoomSettings(reply: string): RoomSettings | null {
   }
   const who = (k: string): Who | null => {
     const v = fields.get(k)
-    return v === 'anyone' || v === 'members' ? v : null
+    return v === 'anyone' || v === 'members' || v === 'off' ? v : null
   }
   const num = (k: string): number | null => (/^\d+$/.test(fields.get(k) ?? '') ? Number(fields.get(k)) : null)
   const pair = (k: string) => /^(\d+)\/(\d+)$/.exec(fields.get(k) ?? '')
@@ -74,6 +77,7 @@ export function parseRoomSettings(reply: string): RoomSettings | null {
   if (!pages || !forum || !chat || maxChunks === null || !stored || Object.values(values).some((v) => v === null)) return null
   const flash = pair('flash')
   const mail = num('mail')
+  const mailbox = fields.get('mailbox')
   return {
     pages,
     forum,
@@ -84,10 +88,11 @@ export function parseRoomSettings(reply: string): RoomSettings | null {
     maxPages: Number(stored[2]),
     ...(flash && { flash: { used: Number(flash[1]), total: Number(flash[2]) } }),
     ...(mail !== null && { mail }),
+    ...((mailbox === 'on' || mailbox === 'off') && { mailbox }),
   }
 }
 
-const SETTING_KEYS = ['pages', 'forum', 'chat', 'chunks', 'size', 'tries', 'gap', 'rate'] as const
+const SETTING_KEYS = ['pages', 'forum', 'chat', 'mailbox', 'chunks', 'size', 'tries', 'gap', 'rate'] as const
 
 /** The settings that differ between `from` and `to`. */
 export function changedSettings(from: RoomSettingValues, to: RoomSettingValues): Partial<RoomSettingValues> {

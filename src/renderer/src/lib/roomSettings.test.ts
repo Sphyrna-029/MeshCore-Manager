@@ -59,6 +59,17 @@ describe('room settings', () => {
     expect(changedSettings(before, { ...before })).toEqual({})
   })
 
+  it('reads and sets features turned off, and the mail switch', () => {
+    const cfg = 'pages=off forum=anyone chat=off mailbox=off chunks=3 size=155 tries=3 gap=300 rate=5 max_chunks=6 stored=2/32 mail=0'
+    const s = parseRoomSettings(cfg)!
+    expect(s).toMatchObject({ pages: 'off', forum: 'anyone', chat: 'off', mailbox: 'off', mail: 0 })
+    // Firmware from before the switches says nothing of mail, and sends no mailbox= back.
+    expect(parseRoomSettings(CFG)?.mailbox).toBeUndefined()
+    const before = parseRoomSettings(CFG)!
+    expect(roomSetCommand(changedSettings(before, { ...before, chat: 'off' }))).toBe('web.set chat=off')
+    expect(roomSetCommand(changedSettings(s, { ...s, pages: 'members', mailbox: 'on' }))).toBe('web.set pages=members mailbox=on')
+  })
+
   it('checks values against what the room takes', () => {
     expect(settingProblem('chunks', 6, 6)).toBeNull()
     expect(settingProblem('chunks', 7, 6)).toBe('1 to 6')

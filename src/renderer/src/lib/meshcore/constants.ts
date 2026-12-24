@@ -174,6 +174,8 @@ export const BinaryReq = {
   GetAvgMinMax: 0x04,
   GetAccessList: 0x05,
   GetNeighbours: 0x06,
+  /** Web room firmware: which of chat, pages, forum and mail are on. Others don't answer. */
+  GetWebFeatures: 0x57,
 } as const
 
 export const ContactFlag = {

@@ -7,6 +7,7 @@ import {
   forumPrevious,
   forumTitle,
   forumStarter,
+  forumOpening,
   forumTopicInfo,
   latestPostTime,
   isForumPath,
@@ -156,6 +157,16 @@ describe('forum pages', () => {
     expect(forumStarter([page('/b/1/2', '@e5f6a7b8 6949500c hi')], 1)).toBeNull()
     expect(forumStarter([page('/b/1', '# Not here\nThat page is gone.')], 1)).toBeNull()
     expect(forumStarter([{ path: '/b/1', bodies: [undefined, '@e5f6a7b8 6949500c hi'] }], 1)).toBeNull()
+  })
+
+  it("finds how a topic starts, for the list of topics", () => {
+    const page = (path: string, text: string) => ({ path, bodies: [text] })
+    expect(forumOpening([page('/b/3', '# Range day\n@a1b2c3d4 6949500c Sunday at 10, by the lake?\n@e5f6a7b8 6949600c count me in')], 3)).toEqual({
+      key: 'a1b2c3d4',
+      text: 'Sunday at 10, by the lake?',
+    })
+    expect(forumOpening([page('/b/3', '# Quiet\n@c0ffee11 6949500c')], 3)).toEqual({ key: 'c0ffee11', text: '' })
+    expect(forumOpening([page('/b/3/2', '@e5f6a7b8 6949500c hi')], 3)).toBeNull()
   })
 
   it("shows a topic's first post with no text, when it has none", () => {

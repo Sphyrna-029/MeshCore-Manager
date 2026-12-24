@@ -96,8 +96,9 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   runs out of space, the topic that has been quiet longest goes, whole. Pages are packed full: a long post goes on
   into the next packet, a topic's title comes only on its first page, and the app draws the links back to the forum
   and to earlier posts, so a page holds 2 full-length posts or 5 of 50 bytes. The list shows each topic's replies and
-  latest post; in a topic, the post that started it stands apart from the replies, and replies by whoever started it
-  are marked. You can delete your own posts (your
+  latest post, and for topics opened here before, who started it and how it starts; **New topic** is in the forum's
+  header. In a topic, the post that started it stands apart from the replies, and replies by whoever started it are
+  marked. You can delete your own posts (your
   topic's first post deletes the topic, while nobody else has replied); admins can delete any. Topics with posts you
   haven't seen are marked, from what this device has loaded, so it costs no airtime. Like pages, the forum only loads
   in direct range of the room. The mock radio's Web Room has a forum with one post of yours: log in with `hello` to
@@ -105,17 +106,22 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Mail**: a web room keeps messages for people who aren't around. In the room's **Mail** tab, leave a message for
   someone from your contacts, or by their key, up to 120 bytes. The room gives it to them alone the next time they log
   in, from anywhere they can log in from, and tells you when it has: each message you left shows whether it's waiting,
-  delivered, or why the room didn't take it. Messages for you arrive like direct messages, with an alert, and a reply
-  goes back the same way. The room keeps a message 7 days at most and 8 waiting from each person; it counts toward the
+  delivered, or why the room didn't take it. The tab lists conversations by person, newest first; open one to see what
+  each of you left, and leave another. Messages for you arrive like direct messages, with an alert. The room keeps a message 7 days at most and 8 waiting from each person; it counts toward the
   posts an hour limit, and guests and read-only logins can't leave any. Mail comes as the room's own messages, which
-  nobody else can fake. The tab shows once the room has served a page, as a room without the firmware would post a
-  message to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has
-  a message from Alice for you, and has whoever you write to that it knows log in 20 s later.
+  nobody else can fake. On a room that says which features it has on, the tab shows when mail is on, or when you have
+  mail there. Otherwise it shows once the room has served a page, as a room without the firmware would post a message
+  to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has a
+  message from Alice for you, and has whoever you write to that it knows log in 20 s later.
 - **Room settings**: logged in as a web room's admin, the gear next to **Edit** opens its settings, over console
   commands like the editor, so they work from anywhere on the mesh.
-  - **Who can read**: the pages, the forum and the chat can each be open to anyone or kept for members. Members
-    know the room password or are on the list of users; anyone else can log in as a guest and read what's open. A
-    guest who asks for a members-only page gets one saying so, with a box for the password under it.
+  - **Features**: the pages, the forum and the chat can each be off, kept for members, or open to anyone, and mail can
+    be on or off. Members know the room password or are on the list of users; anyone else can log in as a guest and
+    read what's open. A guest who asks for a members-only page gets one saying so, with a box for the password under
+    it. Off, a feature's tab goes for everyone: pages and the forum stay visible to admins only, so they can set them
+    up; the room takes no chat (and says so to anyone who sends some) and sends none; it takes no new mail but still
+    gives out what it has. With pages off and the forum on, the page view opens the forum. The app asks the room what
+    it has on after each login, in one small request that rooms on other firmware ignore.
   - **Passwords**: the room password (changing it logs out everyone who used the old one) and the admin password.
   - **Users**: everyone the room knows, with when it last heard them. People on the list get in by their key, with
     or without the password, as admin, member, read only (reads everything, posts nothing) or blocked (can't log in
