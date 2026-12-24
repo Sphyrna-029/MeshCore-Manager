@@ -292,18 +292,17 @@ const pageBytes = (chunks) => chunks.reduce((sum, c) => sum + Buffer.byteLength(
 // The Web Room's settings and users. On its list to start with: Alice (a member) and Bob (read only), someone blocked,
 // and two people logged in now who aren't on it: one with the room password, one as a guest.
 const roomAdmin = createRoomAdmin({ storedCount: () => webSlots.filter(Boolean).length, maxPages: WEB_MAX_PAGES, mailCount: () => mailbox.count() })
-// The Web Room's mailbox, with a message from Alice waiting for you: the room gives it to you when you log in.
+// The Web Room's mailbox, with messages from Alice and others waiting for you: the room gives them to you when you log in.
 const mailbox = createMailbox()
 {
   const hex16 = (k) => k.subarray(0, 8).toString('hex')
-  const alice = contacts.find((c) => c.name === 'Alice').publicKey
-  mailbox.leave(
-    `POST /m ${hex16(self.publicKey)} Are you coming to range day on Sunday? I can bring my spare antenna for you to try.`,
-    alice.toString('hex'),
-    2,
-    Math.floor(Date.now() / 1000 - 2 * 3600),
-    '',
-  )
+  const keyHex = (name) => contacts.find((c) => c.name === name).publicKey.toString('hex')
+  const waiting = [
+    ['Old Hiker', 26 * 60, 'Left the gate code in the hut logbook. Back Thursday if the weather holds.'],
+    ['Visitor', 5 * 60, 'Thanks for the tip! Heard you from the ridge at -112 dBm on the stock antenna.'],
+    ['Alice', 2 * 60, 'Are you coming to range day on Sunday? I can bring my spare antenna for you to try.'],
+  ]
+  for (const [name, mins, text] of waiting) mailbox.leave(`POST /m ${hex16(self.publicKey)} ${text}`, keyHex(name), 2, Math.floor(Date.now() / 1000 - mins * 60), '')
 }
 {
   const keyOf = (name) => contacts.find((c) => c.name === name).publicKey

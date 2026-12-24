@@ -39,7 +39,7 @@ import { blockId, type BlockedNode } from '@/lib/blocks'
 import { cn } from '@/lib/utils'
 import { collectPages, isPageTraffic, parseChunk } from '@/lib/webpage'
 import { collectMail, isMailTraffic, unreadMail } from '@/lib/mail'
-import { useMailSeen } from '@/store/mailSeen'
+import { mailBoxOf, useMailBox } from '@/store/mailBox'
 import { setOffline, usePageTrails } from '@/store/pageTrails'
 import { blockContact, blockNode, unblock, useBlockFilter, useBlockedKey } from '@/store/blocks'
 import { Composer } from './Composer'
@@ -125,10 +125,11 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const showPage = roomView === 'page'
   const showMail = roomView === 'mail'
   const showNone = roomView === 'none'
-  const mailSeen = useMailSeen((s) => s.rooms[convKey] ?? 0)
+  const mailBox = useMailBox((s) => s.rooms[convKey])
+  /** Unread mail, shown on the Mail tab. */
   const newMail = useMemo(
-    () => (roomKey && hasMail && !showMail ? unreadMail(collectMail(messages, roomKey, Math.floor(Date.now() / 1000)), mailSeen) : 0),
-    [messages, roomKey, hasMail, showMail, mailSeen],
+    () => (roomKey && hasMail ? unreadMail(collectMail(messages, roomKey, Math.floor(Date.now() / 1000)), mailBoxOf(mailBox, convKey)) : 0),
+    [messages, roomKey, hasMail, mailBox, convKey],
   )
   /** Pages with a whole copy saved here, which offline mode can show. */
   const savedPages = useMemo(
@@ -334,7 +335,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
                 size="sm"
                 variant="ghost"
                 aria-pressed={roomView === view}
-                aria-label={view === 'mail' && newMail ? `Mail, ${newMail} new` : undefined}
+                aria-label={view === 'mail' && newMail ? `Mail, ${newMail} unread` : undefined}
                 className={cn('relative h-7 gap-1.5 px-2 text-xs', roomView === view && 'bg-background shadow-sm hover:bg-background')}
                 onClick={() => {
                   setSettingsOpen(false)

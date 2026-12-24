@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectMail, isMailTraffic, mailRequest, mailThreads, mailTimeLeft, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, timeLeftText, unreadMail } from './mail'
+import { collectMail, isMailTraffic, mailRequest, mailThreads, mailTimeLeft, MAIL_MAX_AGE_SECS, parseMailAnswer, parseMailDelivery, parseMailReceipt, parseMailRequest, timeLeftText, unreadMail, inFolder, isUnread, type MailBox, type MailItem } from './mail'
 import { isPageTraffic, parsePostReply, postedPath } from './webpage'
 
 const ROOM = 'cc'.repeat(32)
@@ -87,7 +87,7 @@ describe('collectMail', () => {
     const msgs = [room(`~m ${ALICE} older`, 100, 5_000), room(`~m ${ALICE} newer`, 200, 9_000), room(`~m ${ALICE} newer`, 200, 9_500)]
     const items = collectMail(msgs, ROOM, 1000)
     expect(items.map((i) => i.text)).toEqual(['newer', 'older'])
-    expect(unreadMail(items, 6_000)).toBe(1)
+    expect(unreadMail(items, { baseline: 6_000, flags: {} })).toBe(1)
     // Mail from a post someone forwarded is not mail.
     expect(collectMail([{ ...room(`~m ${ALICE} fake`, 300), senderKey: 'aaaaaaaa' }], ROOM, 1000)).toEqual([])
   })
@@ -126,5 +126,42 @@ describe('time left', () => {
     expect(timeLeftText(2 * H)).toBe('2 h left')
     expect(timeLeftText(40 * 60_000)).toBe('40 min left')
     expect(timeLeftText(5_000)).toBe('1 min left')
+  })
+})
+
+describe('mail folders', () => {
+  const inItem = (key: string, got: number): MailItem => ({ kind: 'in', key, from: ALICE, text: key, at: got, got, left: true })
+  const outItem = (key: string, status: Extract<MailItem, { kind: 'out' }>['status']): MailItem => ({ kind: 'out', key, to: ALICE, text: key, at: 1, status })
+  const items = [
+    inItem('old', 1_000),
+    inItem('new', 9_000),
+    inItem('starred', 9_500),
+    inItem('binned', 9_600),
+    inItem('deleted', 9_700),
+    outItem('waiting', { kind: 'waiting', time: 1, since: 1 }),
+    outItem('failed', { kind: 'failed' }),
+    outItem('delivered', { kind: 'delivered', at: 2 }),
+    outItem('expired', { kind: 'expired' }),
+  ]
+  const box: MailBox = {
+    baseline: 5_000,
+    flags: { starred: { star: true, read: true }, binned: { trashed: 1 }, deleted: { trashed: 1, gone: true }, old: { read: false } },
+  }
+  const keys = (folder: Parameters<typeof inFolder>[1]) => items.filter((i) => inFolder(i, folder, box)).map((i) => i.key)
+  it('sorts mail into folders, keeping the trash and deleted mail out of the rest', () => {
+    expect(keys('inbox')).toEqual(['old', 'new', 'starred'])
+    expect(keys('unread')).toEqual(['old', 'new'])
+    expect(keys('starred')).toEqual(['starred'])
+    expect(keys('sent')).toEqual(['waiting', 'failed', 'delivered', 'expired'])
+    expect(keys('outbox')).toEqual(['waiting', 'failed'])
+    expect(keys('trash')).toEqual(['binned'])
+  })
+  it('counts mail by the baseline as read unless marked unread, and your own as read', () => {
+    expect(isUnread(items[0], box)).toBe(true)
+    expect(isUnread(items[1], box)).toBe(true)
+    expect(isUnread(items[1], { ...box, flags: { new: { read: true } } })).toBe(false)
+    expect(isUnread(inItem('x', 4_000), box)).toBe(false)
+    expect(isUnread(items[5], box)).toBe(false)
+    expect(unreadMail(items, box)).toBe(2)
   })
 })

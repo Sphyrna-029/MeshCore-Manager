@@ -97,16 +97,19 @@ export function mailTimeLeft(status: SentStatus, now = Date.now()): { left: numb
   return { left, until, fraction: Math.min(1, left / keep) }
 }
 
-/** "7 d left", "4 d 12 h left", "5 h 12 min left", "40 min left": to the hour while more than a day is left. */
-export function timeLeftText(ms: number): string {
+/** "7 d", "4 d 12 h", "5 h 12 min", "40 min": to the hour past a day, and at least a minute. */
+export function spanText(ms: number): string {
   const mins = ms >= 86_400_000 ? Math.round(ms / 3_600_000) * 60 : Math.max(1, Math.floor(ms / 60_000))
   const d = Math.floor(mins / 1440)
   const h = Math.floor((mins % 1440) / 60)
   const m = mins % 60
-  if (d) return h ? `${d} d ${h} h left` : `${d} d left`
-  if (h) return m ? `${h} h ${m} min left` : `${h} h left`
-  return `${m} min left`
+  if (d) return h ? `${d} d ${h} h` : `${d} d`
+  if (h) return m ? `${h} h ${m} min` : `${h} h`
+  return `${m} min`
 }
+
+/** "7 d left", "4 d 12 h left", "5 h 12 min left", "40 min left". */
+export const timeLeftText = (ms: number) => `${spanText(ms)} left`
 
 export type MailItem =
   /** at: when it was left, or when it came here (got) if the room's clock can't be right; left says which. */
@@ -167,10 +170,53 @@ export function collectMail(messages: MailMessage[], roomKey: string, now: numbe
     .sort((a, b) => b.at - a.at)
 }
 
-/** Messages for you that came here after `since` (ms): what the mail view hasn't shown yet. */
-export function unreadMail(items: MailItem[], since: number): number {
-  return items.filter((i) => i.kind === 'in' && i.got > since).length
+/** What this device keeps about one message: none of it goes to the room. */
+export interface MailFlags {
+  /** Read or unread by hand; without it, mail is read if it came by the box's baseline. */
+  read?: boolean
+  star?: boolean
+  /** In the trash since then (ms). */
+  trashed?: number
+  /** Deleted from the trash: not shown anywhere again. */
+  gone?: boolean
 }
+
+export interface MailBox {
+  /** Mail for you that came here by this time (ms) counts as read, as it did before mail had read marks. */
+  baseline: number
+  flags: Record<string, MailFlags>
+}
+
+export type MailFolder = 'inbox' | 'unread' | 'starred' | 'sent' | 'outbox' | 'trash'
+
+/** Sent mail that hasn't reached its person yet, and might: what the outbox holds. */
+const OUTBOX = new Set<SentStatus['kind']>(['sending', 'unknown', 'waiting', 'failed'])
+
+export function isUnread(item: MailItem, box: MailBox): boolean {
+  return item.kind === 'in' && !(box.flags[item.key]?.read ?? item.got <= box.baseline)
+}
+
+export function inFolder(item: MailItem, folder: MailFolder, box: MailBox): boolean {
+  const f = box.flags[item.key]
+  if (f?.gone) return false
+  if (folder === 'trash') return !!f?.trashed
+  if (f?.trashed) return false
+  switch (folder) {
+    case 'inbox':
+      return item.kind === 'in'
+    case 'unread':
+      return isUnread(item, box)
+    case 'starred':
+      return !!f?.star
+    case 'sent':
+      return item.kind === 'out'
+    case 'outbox':
+      return item.kind === 'out' && OUTBOX.has(item.status.kind)
+  }
+}
+
+/** Mail for you that hasn't been read, leaving out the trash. */
+export const unreadMail = (items: MailItem[], box: MailBox) => items.filter((i) => inFolder(i, 'unread', box)).length
 
 /** The mail exchanged with one person through the room: what they left you and what you left them, oldest first. */
 export interface MailThread {

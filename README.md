@@ -106,13 +106,15 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
 - **Mail**: a web room keeps messages for people who aren't around. In the room's **Mail** tab, leave a message for
   someone from your contacts, or by their key, up to 120 bytes. The room gives it to them alone the next time they log
   in, from anywhere they can log in from, and tells you when it has: each message you left shows whether it's waiting,
-  delivered, or why the room didn't take it. The tab lists conversations by person, newest first; open one to see what
-  each of you left, and leave another. Messages for you arrive like direct messages, with an alert. The room keeps a message 7 days at most and 8 waiting from each person; it counts toward the
+  delivered, or why the room didn't take it, with the time it has left while waiting. The tab works like email: an
+  inbox, unread, starred, sent, an outbox of what's still waiting, and a trash, with search, a reading pane on wide
+  windows, reply, forward, try again, and a count of unread mail on the tab. Read marks, stars and the trash are kept on
+  this device only. Messages for you arrive like direct messages, with an alert. The room keeps a message 7 days at most and 8 waiting from each person; it counts toward the
   posts an hour limit, and guests and read-only logins can't leave any. Mail comes as the room's own messages, which
   nobody else can fake. On a room that says which features it has on, the tab shows when mail is on, or when you have
   mail there. Otherwise it shows once the room has served a page, as a room without the firmware would post a message
-  to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has a
-  message from Alice for you, and has whoever you write to that it knows log in 20 s later.
+  to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has
+  messages from Alice and two others for you, and has whoever you write to that it knows log in 20 s later.
 - **Room settings**: logged in as a web room's admin, **Room settings** in the room's ⋯ menu opens its settings, whichever tab is open, over console
   commands like the editor, so they work from anywhere on the mesh.
   - **Features**: the pages, the forum and the chat can each be off, kept for members, or open to anyone, and mail can
