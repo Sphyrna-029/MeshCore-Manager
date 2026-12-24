@@ -154,7 +154,7 @@ export function RoomSettings({ contact, onClose }: { contact: Contact; onClose: 
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
         <Button size="sm" variant="ghost" className="h-8 gap-1.5" onClick={onClose}>
-          <ArrowLeft className="size-4" /> Pages
+          <ArrowLeft className="size-4" /> Back
         </Button>
         <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">Room settings</h1>
         <Button size="icon" variant="ghost" className="size-8" aria-label="Load again" title="Load the settings again" onClick={() => setReload((n) => n + 1)}>

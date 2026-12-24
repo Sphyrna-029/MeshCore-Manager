@@ -48,6 +48,7 @@ import { MailView } from './MailView'
 import { roomViews, type RoomView } from '@/lib/roomFeatures'
 import { useRoomFeatures } from '@/store/roomFeatures'
 import { PageView } from './PageView'
+import { RoomSettings } from './RoomSettings'
 import { RoomLogin } from './RoomLogin'
 import { RenameChannelDialog, ShareChannelDialog } from '../channels/ChannelDialog'
 import { AutoReplyDialog } from '../channels/AutoReplyDialog'
@@ -72,6 +73,9 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const [autoOpen, setAutoOpen] = useState(false)
   const autoReplying = useAutoReplies((s) => s.rules.some((r) => r.conv === convKey && r.enabled))
   const [confirm, setConfirm] = useState<'clear' | 'remove' | null>(null)
+  /** A room's settings, for its admin: in place of the page, chat or mail until closed. */
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  useEffect(() => setSettingsOpen(false), [convKey])
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   const [showJump, setShowJump] = useState(false)
@@ -216,10 +220,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
   // Back from the page view or the login form, the chat opens at its newest message.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (showPage || showMail || showNone || gated || !el) return
+    if (showPage || showMail || showNone || settingsOpen || gated || !el) return
     el.scrollTop = el.scrollHeight
     atBottom.current = true
-  }, [showPage, showMail, showNone, gated])
+  }, [showPage, showMail, showNone, settingsOpen, gated])
 
   const jump = () => {
     const el = scroller.current
@@ -240,6 +244,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
   const isGroup = info.kind === 'channel' || isRoom
   const login = info.keyHex ? logins[info.keyHex] : undefined
   const online = status === 'connected'
+  const showSettings = settingsOpen && isRoom && !!login?.isAdmin
 
   const subtitle =
     info.kind === 'channel'
@@ -331,7 +336,10 @@ export function ChatPane({ convKey }: { convKey: string }) {
                 aria-pressed={roomView === view}
                 aria-label={view === 'mail' && newMail ? `Mail, ${newMail} new` : undefined}
                 className={cn('relative h-7 gap-1.5 px-2 text-xs', roomView === view && 'bg-background shadow-sm hover:bg-background')}
-                onClick={() => void setRoomView(view)}
+                onClick={() => {
+                  setSettingsOpen(false)
+                  void setRoomView(view)
+                }}
               >
                 <Icon className="size-3.5" />
                 <span className="hidden sm:inline">{label}</span>
@@ -344,7 +352,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
             ))}
           </div>
         )}
-        {showPage || showMail || showNone || gated ? null : searchOpen ? (
+        {showPage || showMail || showNone || showSettings || gated ? null : searchOpen ? (
           <div className="flex items-center gap-1">
             <Input
               autoFocus
@@ -387,6 +395,11 @@ export function ChatPane({ convKey }: { convKey: string }) {
             {contact && (
               <DropdownMenuItem onClick={() => useUi.getState().set({ view: 'contacts', detailKey: info.keyHex })}>
                 Contact details
+              </DropdownMenuItem>
+            )}
+            {isRoom && login?.isAdmin && (
+              <DropdownMenuItem disabled={!online} onClick={() => setSettingsOpen(true)}>
+                Room settings
               </DropdownMenuItem>
             )}
             {isRoom && login && <DropdownMenuItem onClick={() => void logoutFrom(contact!)}>Log out of room</DropdownMenuItem>}
@@ -436,7 +449,11 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
       )}
 
-      {gated && contact ? (
+      {showSettings && contact ? (
+        <div className="min-h-0 flex-1">
+          <RoomSettings contact={contact} onClose={() => setSettingsOpen(false)} />
+        </div>
+      ) : gated && contact ? (
         <RoomLogin
           contact={contact}
           title={info.title}
@@ -520,7 +537,7 @@ export function ChatPane({ convKey }: { convKey: string }) {
         </div>
       )}
 
-      {!showPage && !showMail && !showNone && !gated && (
+      {!showPage && !showMail && !showNone && !showSettings && !gated && (
         <Composer
           convKey={convKey}
           disabled={!online || (!contact && info.kind === 'contact') || (isRoom && !login)}

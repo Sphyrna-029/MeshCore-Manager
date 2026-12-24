@@ -113,7 +113,7 @@ Electron, React, TypeScript, Tailwind and shadcn/ui. The companion protocol is i
   mail there. Otherwise it shows once the room has served a page, as a room without the firmware would post a message
   to its chat; one with web pages but no mailbox refuses it, and the tab says so. The mock radio's Web Room has a
   message from Alice for you, and has whoever you write to that it knows log in 20 s later.
-- **Room settings**: logged in as a web room's admin, the gear next to **Edit** opens its settings, over console
+- **Room settings**: logged in as a web room's admin, **Room settings** in the room's ⋯ menu opens its settings, whichever tab is open, over console
   commands like the editor, so they work from anywhere on the mesh.
   - **Features**: the pages, the forum and the chat can each be off, kept for members, or open to anyone, and mail can
     be on or off. Members know the room password or are on the list of users; anyone else can log in as a guest and

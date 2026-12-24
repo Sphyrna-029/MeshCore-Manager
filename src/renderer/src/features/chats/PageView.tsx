@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronUp, Globe, MessagesSquare, Pencil, Plus, RotateCw, Settings } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronUp, Globe, MessagesSquare, Pencil, Plus, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -41,7 +41,6 @@ import { PageDocument } from './PageDocument'
 import { useMesh } from '@/store/mesh'
 import { LoginForm } from '../remote/LoginForm'
 import { PageEditor } from './PageEditor'
-import { RoomSettings } from './RoomSettings'
 import { currentTrail, goBack, typedPath, visit } from '@/lib/pageTrail'
 import { isUnread, markSeen, useForumSeen } from '@/store/forumSeen'
 import { keepTrail, usePageTrails } from '@/store/pageTrails'
@@ -70,7 +69,6 @@ interface Props {
  */
 export function PageView({ convKey, contact, messages, canSend, isAdmin, offline = false }: Props) {
   const [editing, setEditing] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [newTopic, setNewTopic] = useState(false)
   const login = useMesh((s) => s.logins[toHex(contact.publicKey)])
   /** The time of the forum post the admin asked to delete. */
@@ -283,16 +281,10 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       />
     )
   }
-  if (settingsOpen && isAdmin) return <RoomSettings contact={contact} onClose={() => setSettingsOpen(false)} />
   const edit = isAdmin && (
-    <>
-      <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
-        <Pencil className="size-3.5" /> Edit
-      </Button>
-      <Button size="icon" variant="ghost" className="size-8" disabled={!canSend} aria-label="Room settings" title="Features, passwords, users and page size" onClick={() => setSettingsOpen(true)}>
-        <Settings className="size-4" />
-      </Button>
-    </>
+    <Button size="sm" variant="ghost" className="h-8 gap-1.5" disabled={!canSend} title="Edit this room's pages" onClick={() => setEditing(true)}>
+      <Pencil className="size-3.5" /> Edit
+    </Button>
   )
 
   return (
@@ -321,7 +313,7 @@ export function PageView({ convKey, contact, messages, canSend, isAdmin, offline
       <p className="shrink-0 border-b px-4 py-1 text-xs text-muted-foreground" role="status">
         {status}
       </p>
-      {adminOnly && <p className="shrink-0 border-b bg-muted px-4 py-1 text-xs text-muted-foreground">{adminOnly} Turn it on in the room's settings.</p>}
+      {adminOnly && <p className="shrink-0 border-b bg-muted px-4 py-1 text-xs text-muted-foreground">{adminOnly} Turn it on in Room settings, in the ⋯ menu.</p>}
 
       {page ? (
         <PageDocument
