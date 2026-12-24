@@ -18,9 +18,9 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { EmojiInput, EmojiTextarea } from '@/components/EmojiField'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { Textarea } from '@/components/ui/textarea'
 import { AdvType, AdvTypeName, ContactFlag } from '@/lib/meshcore/constants'
 import { toHex } from '@/lib/meshcore/bytes'
 import { formatPath, hopLabel, parsePathString, pathHashSize, splitPath } from '@/lib/meshcore/path'
@@ -647,7 +647,7 @@ function NotesSection({ keyHex, radioName, type }: { keyHex: string; radioName: 
       <p className="-mt-2 text-xs text-muted-foreground">Kept on this computer only. Not sent to the radio or the mesh.</p>
       <div className="space-y-1.5">
         <Label htmlFor="contact-nickname">Nickname</Label>
-        <Input
+        <EmojiInput
           id="contact-nickname"
           value={nickname}
           maxLength={NICKNAME_MAX}
@@ -664,7 +664,7 @@ function NotesSection({ keyHex, radioName, type }: { keyHex: string; radioName: 
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="contact-note">Notes</Label>
-        <Textarea
+        <EmojiTextarea
           id="contact-note"
           value={note}
           maxLength={NOTE_MAX}

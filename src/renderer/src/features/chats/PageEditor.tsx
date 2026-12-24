@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { EmojiButton } from '@/components/EmojiField'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -523,6 +524,7 @@ export function PageEditor({ keyHex, initialPath, sourceFor, onClose, onPublishe
                 <Code className="size-4" />
               </Tool>
               <LinkTool onInsert={insertLink} disabled={working} />
+              <EmojiButton target={area} disabled={working} side="bottom" className="size-8" />
               <FormattingHelp />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

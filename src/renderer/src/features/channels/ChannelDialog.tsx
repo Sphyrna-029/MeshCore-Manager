@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { EmojiInput } from '@/components/EmojiField'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { QrCode } from '@/components/QrCode'
@@ -109,7 +110,7 @@ export function ChannelDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             </TabsContent>
             <TabsContent value="private" className="space-y-1.5 pt-3">
               <Label htmlFor="ch-name">Channel name</Label>
-              <Input id="ch-name" value={privName} onChange={(e) => setPrivName(e.target.value)} placeholder="Family" />
+              <EmojiInput id="ch-name" value={privName} onChange={(e) => setPrivName(e.target.value)} placeholder="Family" />
               <p className="text-xs text-muted-foreground">A random key is generated. Share it with a QR code or link afterwards.</p>
             </TabsContent>
             <TabsContent value="link" className="space-y-1.5 pt-3">
@@ -193,7 +194,7 @@ export function RenameChannelDialog({ channel, onOpenChange }: { channel: Channe
             <DialogTitle>Rename channel</DialogTitle>
             <DialogDescription>Only changes the name on this radio. The key stays the same.</DialogDescription>
           </DialogHeader>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          <EmojiInput autoFocus aria-label="Channel name" value={name} onChange={(e) => setName(e.target.value)} />
           <DialogFooter>
             <Button type="submit" disabled={!name.trim() || utf8(name.trim()).length > 31}>
               Save

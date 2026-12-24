@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
+import { EmojiButton, EmojiInput, EmojiTextarea } from '@/components/EmojiField'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { StoredMessage } from '@/lib/db'
 import { toHex } from '@/lib/meshcore/bytes'
@@ -43,6 +43,7 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
   /** The post on its way: what was sent, and when. */
   const [pending, setPending] = useState<{ request: string; at: number } | null>(null)
   const self = useMesh((s) => s.selfInfo)
+  const replyBox = useRef<HTMLTextAreaElement>(null)
 
   const isTopic = place.kind === 'topic'
   const textMax = isTopic ? FORUM_TEXT_MAX : topicTextMax(title)
@@ -119,7 +120,7 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
                 <Label htmlFor="topic-title">Title</Label>
                 <Counter bytes={titleBytes} max={FORUM_TITLE_MAX} />
               </div>
-              <Input
+              <EmojiInput
                 id="topic-title"
                 placeholder="What's it about?"
                 value={title}
@@ -136,7 +137,7 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
                 </Label>
                 <Counter bytes={textBytesNow} max={textMax} />
               </div>
-              <textarea
+              <EmojiTextarea
                 id="topic-text"
                 placeholder="Add a few words to get people talking"
                 value={text}
@@ -149,7 +150,7 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
                     void post()
                   }
                 }}
-                className="w-full resize-none rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                className="min-h-20 resize-none"
               />
               <p className="text-xs text-muted-foreground">Title and post share one message, so a longer title leaves less room for the post.</p>
             </div>
@@ -184,6 +185,7 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
         )}
         <div className={cn('min-w-0 flex-1 rounded-xl border bg-background shadow-xs transition-shadow focus-within:ring-2 focus-within:ring-ring', !!blocked && 'opacity-70')}>
           <textarea
+            ref={replyBox}
             aria-label="Reply"
             placeholder={blocked ?? 'Write a reply…'}
             value={text}
@@ -202,7 +204,8 @@ export function ForumComposer({ convKey, place, canSend, why, messages, onPosted
             <span className="hidden truncate pl-1 text-xs text-muted-foreground sm:inline">
               {pending ? 'Sending to the room…' : 'Enter to post · Shift+Enter for a new line'}
             </span>
-            <span className="ml-auto">
+            <span className="ml-auto flex items-center gap-1">
+              <EmojiButton target={replyBox} disabled={!!pending || !!blocked} />
               <Counter bytes={textBytesNow} max={textMax} />
             </span>
             <Button type="submit" size="sm" className="gap-1.5" disabled={!ready} title={blocked}>

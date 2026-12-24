@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { AlertCircle, ArrowLeft, Check, CheckCheck, ChevronRight, Clock, Loader2, Mail, PenSquare, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar } from '@/components/NodeIcon'
+import { EmojiButton, EmojiTextarea } from '@/components/EmojiField'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -261,6 +262,7 @@ function Conversation({
   const bytes = mailTextBytes(text)
   const ready = !why && bytes > 0 && bytes <= MAIL_TEXT_MAX
   const scroller = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const el = scroller.current
     if (el) el.scrollTop = el.scrollHeight
@@ -313,6 +315,7 @@ function Conversation({
       >
         <div className={cn('mx-auto max-w-3xl rounded-xl border bg-background shadow-xs focus-within:ring-2 focus-within:ring-ring', !!why && 'opacity-70')}>
           <textarea
+            ref={box}
             aria-label={`Message for ${who.name}`}
             placeholder={why ?? `Leave a message for ${who.name}…`}
             disabled={!!why}
@@ -331,7 +334,10 @@ function Conversation({
             <span className="hidden truncate pl-1 text-xs text-muted-foreground sm:inline">
               {who.name === 'You' ? 'The room hands it over when you log in' : `${who.name} gets it the next time they log in`}
             </span>
-            <Counter bytes={bytes} />
+            <span className="ml-auto flex items-center gap-1">
+              <EmojiButton target={box} disabled={!!why} />
+              <Counter bytes={bytes} />
+            </span>
             <Button type="submit" size="sm" className="gap-1.5" disabled={!ready} title={why}>
               <Send className="size-3.5" /> Leave message
             </Button>
@@ -515,7 +521,7 @@ function WriteDialog({ open, onOpenChange, onSend }: { open: boolean; onOpenChan
               <Label htmlFor="mail-text">Message</Label>
               <Counter bytes={bytes} />
             </div>
-            <textarea
+            <EmojiTextarea
               id="mail-text"
               autoFocus={!!picked}
               rows={3}
@@ -528,7 +534,7 @@ function WriteDialog({ open, onOpenChange, onSend }: { open: boolean; onOpenChan
                   if (ready) onSend(target.key, text)
                 }
               }}
-              className="w-full resize-none rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-h-20 resize-none"
             />
           </div>
           <DialogFooter>

@@ -4,10 +4,10 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { EmojiTextarea } from '@/components/EmojiField'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { describeRule, parseWords, PLACEHOLDERS, REPLIES_PER_MINUTE, renderReply, SAMPLE, type AutoReplyRule, type Trigger } from '@/lib/autoReply'
 import { utf8 } from '@/lib/meshcore/bytes'
@@ -190,7 +190,7 @@ function RuleEditor({ channel, initial, onDone }: { channel: ChannelInfo; initia
 
         <div className="space-y-1.5">
           <Label htmlFor="ar-reply">Reply</Label>
-          <Textarea id="ar-reply" ref={box} value={response} onChange={(e) => setResponse(e.target.value)} rows={3} className="font-mono text-sm" />
+          <EmojiTextarea id="ar-reply" ref={box} value={response} onChange={(e) => setResponse(e.target.value)} rows={3} className="font-mono text-sm" />
           <div className="flex flex-wrap gap-1.5">
             {PLACEHOLDERS.map((p) => (
               <Tooltip key={p.key}>

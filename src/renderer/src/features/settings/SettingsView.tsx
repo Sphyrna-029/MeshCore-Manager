@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { QrCode } from '@/components/QrCode'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { EmojiInput } from '@/components/EmojiField'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
@@ -167,7 +168,7 @@ function DeviceTab() {
     <>
       <Section title="Identity">
         <Row label="Name" hint={`Shown to others in adverts and channel messages. ${nameBytes}/31 bytes.`} htmlFor="name">
-          <Input id="name" value={name} onChange={(e) => setName(e.target.value)} className="w-56" maxLength={31} />
+          <EmojiInput id="name" value={name} onChange={(e) => setName(e.target.value)} wrapperClassName="w-56" maxLength={31} />
           <Button
             variant="outline"
             disabled={!name.trim() || name === self.name || nameBytes > 31 || !!busy}

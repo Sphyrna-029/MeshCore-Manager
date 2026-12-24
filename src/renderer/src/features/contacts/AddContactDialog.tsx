@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { NodeIcon } from '@/components/NodeIcon'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { EmojiInput } from '@/components/EmojiField'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
@@ -157,7 +157,7 @@ export function AddContactDialog({ open, onOpenChange }: { open: boolean; onOpen
             <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
               <div className="space-y-1.5">
                 <Label htmlFor="add-contact-name">Name</Label>
-                <Input
+                <EmojiInput
                   id="add-contact-name"
                   value={name}
                   maxLength={NAME_MAX}
